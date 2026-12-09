@@ -67,12 +67,12 @@ class FleetPatchResult(tuple):
     """
     Backwards-compatible tuple that unpacks as (os_counts, sw_counts) for legacy callers,
     while providing attributes for os_sec_counts, os_sec_names, discovered_titles, all_uninstalled_names,
-    raw_os_patches, and raw_sw_patches.
+    raw_os_patches, raw_sw_patches, and installed_counts.
     """
-    def __new__(cls, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None):
+    def __new__(cls, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None):
         return super().__new__(cls, (os_counts, sw_counts))
 
-    def __init__(self, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None):
+    def __init__(self, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None):
         self.os_counts = os_counts
         self.sw_counts = sw_counts
         self.os_sec_counts = os_sec_counts or {}
@@ -81,6 +81,7 @@ class FleetPatchResult(tuple):
         self.all_uninstalled_names = all_uninstalled_names or {}
         self.raw_os_patches = raw_os_patches or []
         self.raw_sw_patches = raw_sw_patches or []
+        self.installed_counts = installed_counts or {}
 
 
 def get_all_os_patches(client: NinjaOneClient) -> list[dict[str, Any]]:
@@ -137,6 +138,33 @@ def get_all_software_patches(client: NinjaOneClient) -> list[dict[str, Any]]:
     return []
 
 
+def get_installed_patch_counts(client: NinjaOneClient) -> Dict[int, int]:
+    """
+    Fetches installed OS and Software patch counts per device from NinjaOne query endpoints.
+    Uses status=INSTALLED filter to avoid pulling pending/failed/rejected records twice.
+    Wrapped safely so any endpoint restriction or timeout falls back to an empty dict.
+    """
+    installed_map: Dict[int, int] = {}
+    for endpoint in ("/v2/queries/os-patches", "/v2/queries/software-patches"):
+        try:
+            raw = client.get_paginated(endpoint, params={"status": "INSTALLED"}, page_size=1000, max_items=50000)
+            for p in raw:
+                if not isinstance(p, dict):
+                    continue
+                status = str(p.get("status") or "").upper()
+                if status and status not in ("INSTALLED", "SUCCESS", "COMPLETED"):
+                    continue
+                dev_id = p.get("deviceId") or p.get("device_id")
+                if not dev_id:
+                    continue
+                try:
+                    did = int(dev_id)
+                except (ValueError, TypeError):
+                    continue
+                installed_map[did] = installed_map.get(did, 0) + 1
+        except Exception as e:
+            console.log(f"[dim]Installed patch query notice ({endpoint}): {e}[/dim]")
+    return installed_map
 def get_fleet_patch_counts(
     client: NinjaOneClient,
     included_keywords: list[str] | None = None,
@@ -150,6 +178,7 @@ def get_fleet_patch_counts(
     3. os_sec_counts: mapping from device_id -> uninstalled approved OS Cumulative/Security patch count
     4. os_sec_names: mapping from device_id -> list of offending patch names
     5. discovered_titles: distinct patch titles found across the fleet
+    6. installed_counts: mapping from device_id -> installed OS + software patch count
     """
     approved_os_map: Dict[int, int] = {}
     pending_os_map: Dict[int, int] = {}
@@ -160,19 +189,22 @@ def get_fleet_patch_counts(
     dev_all_uninstalled_names: Dict[int, list[str]] = {}
     discovered_titles: list[str] = []
     seen_titles: set[str] = set()
+    installed_counts: Dict[int, int] = {}
 
-    # In production run concurrent requests for OS and Software patches
+    # In production run concurrent requests for OS, Software, and Installed patches
     is_mock = getattr(client, "_is_mock", False) or type(client).__name__ == "MagicMock"
     if is_mock:
         os_patches = get_all_os_patches(client)
         sw_patches = get_all_software_patches(client)
     else:
         import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
             fut_os = executor.submit(get_all_os_patches, client)
             fut_sw = executor.submit(get_all_software_patches, client)
+            fut_inst = executor.submit(get_installed_patch_counts, client)
             os_patches = fut_os.result()
             sw_patches = fut_sw.result()
+            installed_counts = fut_inst.result()
 
     for p in os_patches:
         dev_id = p.get("deviceId") or p.get("device_id")
@@ -258,12 +290,14 @@ def get_fleet_patch_counts(
         except (ValueError, TypeError):
             continue
 
+        status = str(sp.get("status") or "").upper()
+        if status in ["INSTALLED", "SUCCESS", "COMPLETED", "SUPERSEDED"]:
+            continue
         sp_name = str(sp.get("name") or sp.get("title") or "").strip()
         if sp_name and sp_name not in seen_titles:
             seen_titles.add(sp_name)
             discovered_titles.append(sp_name)
 
-        status = str(sp.get("status") or "").upper()
         approval = str(sp.get("approvalStatus") or sp.get("approval_status") or sp.get("approval") or "").upper()
         is_approved_flag = sp.get("approved") is True or sp.get("isApproved") is True
 
@@ -296,4 +330,5 @@ def get_fleet_patch_counts(
         dev_all_uninstalled_names,
         raw_os_patches=os_patches,
         raw_sw_patches=sw_patches,
+        installed_counts=installed_counts,
     )

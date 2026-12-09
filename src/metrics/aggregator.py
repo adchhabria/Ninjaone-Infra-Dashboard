@@ -446,8 +446,13 @@ def compute_dashboard_slice(
         items = active_os_family if isinstance(active_os_family, (list, tuple, set)) else [active_os_family]
         os_set = {str(x).strip().lower() for x in items if str(x).strip().lower() not in ["all os families", "all", "none", ""]}
         if os_set:
-            def _match_os(os_name: str | None) -> bool:
-                fam = _classify_os_family(os_name).lower()
+            def _match_os(dev: Device) -> bool:
+                fam = _classify_os_family(
+                    dev.os.name if dev.os else None,
+                    node_class=dev.node_class,
+                    manufacturer=dev.os.manufacturer if dev.os else None,
+                    device_role=dev.device_role,
+                ).lower()
                 for target in os_set:
                     if target in fam or fam in target:
                         return True
@@ -461,7 +466,7 @@ def compute_dashboard_slice(
 
             filtered_devices = [
                 d for d in filtered_devices
-                if _match_os(d.os.name if d.os else None)
+                if _match_os(d)
             ]
             filtered_org_ids = {d.organization_id for d in filtered_devices}
             filtered_orgs = [o for o in filtered_orgs if o.id in filtered_org_ids]
@@ -564,7 +569,7 @@ def compute_dashboard_slice(
 
     # 6. Build Map Data (aggregated by device country)
     country_groups: dict[str, dict[str, Any]] = {}
-    eol_dev_ids = {d.id for d in eol_devs} if "eol_devs" in locals() else set()
+    eol_dev_ids = {r["id"] for r in os_metrics.get("eol_devices", []) if r.get("status") == "Expired (EOL)"}
     org_country_lookup = {o.id: o.country for o in filtered_orgs}
 
     for d in filtered_devices:
@@ -870,7 +875,7 @@ class MetricsAggregator:
         self._slice_cache[slice_key] = computed
         return computed
 
-    def _fetch_raw(self) -> tuple[list[Organization], list[Device], list[Activity]]:
+    def _fetch_raw(self) -> tuple[list[Organization], list[Device], list[Activity], list[dict], list[dict]]:
         is_mock = getattr(self._client, "_is_mock", False) or type(self._client).__name__ == "MagicMock"
         roles_map = {}
         if is_mock:
@@ -996,6 +1001,12 @@ class MetricsAggregator:
                 d.approved_software_count = sw_patch_counts[d.id]
             elif getattr(d, "approved_software_count", None) is None:
                 d.approved_software_count = 0
+
+            installed_map = getattr(patch_result, "installed_counts", None) or {}
+            if d.id in installed_map:
+                d.installed_patch_count = installed_map[d.id]
+            elif getattr(d, "installed_patch_count", None) is None:
+                d.installed_patch_count = 0
 
         raw_os = getattr(patch_result, "raw_os_patches", []) or []
         raw_sw = getattr(patch_result, "raw_sw_patches", []) or []

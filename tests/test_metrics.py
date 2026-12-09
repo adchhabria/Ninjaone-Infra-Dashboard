@@ -445,5 +445,135 @@ class TestServerComplianceAndCustomEOL:
         assert "Windows Workstation" in slice_res.role_options
         assert "SQL Database Server" in slice_res.role_options
 
+    def test_linux_os_family_filtering_and_server_classification(self):
+        """Verify all Linux servers (including Rocky/Alma/SLES/missing os.name) are matched under Linux OS Family."""
+        from src.api.models import OSInfo
+        from src.metrics.os_compliance import _classify_os_family
+
+        assert _classify_os_family("Rocky 9.3") == "Linux"
+        assert _classify_os_family("Alma 9.4") == "Linux"
+        assert _classify_os_family("SLES 15 SP5") == "Linux"
+        assert _classify_os_family(None, node_class="LINUX_SERVER") == "Linux"
+        assert _classify_os_family(None, device_role="Linux Server") == "Linux"
+
+        orgs = [Organization(id=1, name="Linux Corp")]
+        devs = [
+            Device(id=701, organizationId=1, nodeClass="LINUX_SERVER", displayName="LIN-UBUNTU", os=OSInfo(name="Ubuntu 22.04.4 LTS")),
+            Device(id=702, organizationId=1, nodeClass="LINUX_SERVER", displayName="LIN-ROCKY", os=OSInfo(name="Rocky 9.3")),
+            Device(id=703, organizationId=1, nodeClass="LINUX_SERVER", displayName="LIN-NO-OS"),
+            Device(id=704, organizationId=1, nodeClass="UNKNOWN", displayName="LIN-ROLE", device_role="Linux Server", os=OSInfo(name="Alma 9")),
+            Device(id=705, organizationId=1, nodeClass="WINDOWS_SERVER", displayName="WIN-01", os=OSInfo(name="Windows Server 2022")),
+        ]
+
+        assert all(d.is_server for d in devs[:4])
+
+        slice_res = compute_dashboard_slice(
+            devices=devs,
+            organizations=orgs,
+            activities=[],
+            active_os_family="Linux",
+        )
+        assert slice_res.total_devices == 4
+        assert slice_res.total_servers == 4
+        assert {d.id for d in slice_res.devices_filtered} == {701, 702, 703, 704}
+
+    def test_linux_patch_compliance_and_installed_patches(self):
+        """Verify Linux package updates are not dropped by Windows keywords and installed_patches is summed."""
+        from src.api.models import OSInfo
+
+        d_lin_pending = Device(
+            id=801,
+            organizationId=1,
+            nodeClass="LINUX_SERVER",
+            displayName="LIN-APP-01",
+            os=OSInfo(name="Ubuntu 22.04 LTS"),
+            all_uninstalled_patch_names=["openssl", "linux-image-generic"],
+            installed_patch_count=42,
+        )
+        d_lin_clean = Device(
+            id=802,
+            organizationId=1,
+            nodeClass="LINUX_SERVER",
+            displayName="LIN-APP-02",
+            os=OSInfo(name="Ubuntu 22.04 LTS"),
+            all_uninstalled_patch_names=[],
+            installed_patch_count=58,
+        )
+
+        res = compute_patch_metrics([d_lin_pending, d_lin_clean], org_name_map={1: "Linux Corp"})
+        assert res["compliant_count"] == 1
+        assert res["non_compliant_count"] == 1
+        assert res["patch_coverage_pct"] == 50.0
+        assert res["installed_patches"] == 100
+
+    def test_get_installed_patch_counts(self):
+        """Verify get_installed_patch_counts aggregates OS and Software installed patches per device."""
+        from unittest.mock import MagicMock
+        from src.api.patches import get_installed_patch_counts
+
+        client = MagicMock()
+        client.get_paginated.side_effect = [
+            [
+                {"deviceId": 901, "status": "INSTALLED", "name": "openssl"},
+                {"deviceId": 901, "status": "INSTALLED", "name": "curl"},
+                {"deviceId": 902, "status": "INSTALLED", "name": "kernel"},
+            ],
+            [
+                {"deviceId": 901, "status": "INSTALLED", "name": "nginx"},
+            ],
+        ]
+        counts = get_installed_patch_counts(client)
+        assert counts[901] == 3
+        assert counts[902] == 1
+
+    def test_ninjaone_camelcase_aliases_preserved(self):
+        """Verify NinjaOne /v2/devices-detailed camelCase fields map cleanly to Device model."""
+        raw = {
+            "id": 950,
+            "parentDeviceId": 10,
+            "organizationId": 1,
+            "nodeClass": "WINDOWS_SERVER",
+            "displayName": "SRV-ALIAS",
+            "os": {"name": "Windows Server 2022", "releaseId": "21H2", "buildNumber": "20348"},
+            "systemInfo": {"uptimeSeconds": 172800, "virtualMachine": True, "chassisType": "Virtual"},
+            "customFields": {"environment": "prod"},
+        }
+        dev = Device.model_validate(raw)
+        assert dev.parent_device_id == 10
+        assert dev.os.release_id == "21H2"
+        assert dev.os.build_number == "20348"
+        assert dev.system_info.uptime_seconds == 172800
+        assert dev.system_info.virtual_machine is True
+        assert dev.system_info.chassis_type == "Virtual"
+        assert dev.custom_fields["environment"] == "prod"
+
+    def test_map_data_aggregates_eol_across_all_orgs(self):
+        """Verify map_data eol_count includes EOL devices from earlier orgs, not just the last org."""
+        from src.api.models import OSInfo
+
+        orgs = [
+            Organization(id=1, name="US Org", country="USA", region="USA / North America"),
+            Organization(id=2, name="UK Org", country="GBR", region="Europe / UK"),
+        ]
+        devs = [
+            Device(id=1, organizationId=1, nodeClass="WINDOWS_SERVER", displayName="US-EOL", os=OSInfo(name="Windows Server 2012 R2")),
+            Device(id=2, organizationId=2, nodeClass="WINDOWS_SERVER", displayName="UK-OK", os=OSInfo(name="Windows Server 2022")),
+        ]
+        res = compute_dashboard_slice(devices=devs, organizations=orgs, activities=[])
+        us_row = next(r for r in res.map_data if r["country_code"] == "USA")
+        assert us_row["eol_count"] == 1
+
+    def test_live_patch_sla_does_not_fabricate_pending_for_compliant_devices(self):
+        """Verify compute_patch_sla_metrics does not invent synthetic pending patches in live mode."""
+        from src.metrics.patch_sla import compute_patch_sla_metrics
+
+        d_clean = Device(id=5, organizationId=1, nodeClass="WINDOWS_SERVER", displayName="SRV-CLEAN", approved_patch_count=0)
+        d_dirty = Device(id=6, organizationId=1, nodeClass="WINDOWS_SERVER", displayName="SRV-DIRTY", approved_patch_count=1)
+        raw_os = [{"deviceId": 6, "status": "APPROVED", "name": "KB5044281", "severity": "CRITICAL"}]
+
+        sla = compute_patch_sla_metrics([d_clean, d_dirty], [], org_name_map={1: "Acme"}, raw_os_patches=raw_os)
+        assert sla["total_pending_patches"] == 1
+        assert all(r["device_id"] == 6 for r in sla["patch_detail_rows"])
+
 
 

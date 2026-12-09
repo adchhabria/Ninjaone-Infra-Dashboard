@@ -127,3 +127,15 @@ class TestPatchesAPI:
         assert "2024-10 Cumulative Update for Windows Server 2022" in res.discovered_titles
         assert "Cumulative Update for .NET Framework 4.8.1" in res.discovered_titles
         assert "Chrome Update" in res.discovered_titles
+
+    def test_get_fleet_patch_counts_excludes_installed_software_patches(self):
+        client = MagicMock()
+        client.get_paginated.side_effect = [
+            [{"deviceId": 500, "status": "INSTALLED", "name": "KB000"}],
+            [
+                {"deviceId": 501, "status": "INSTALLED", "name": "Chrome 130"},
+                {"deviceId": 501, "status": "APPROVED", "name": "Chrome 131"},
+            ],
+        ]
+        _, sw_counts = get_fleet_patch_counts(client)
+        assert sw_counts.get(501) == 1

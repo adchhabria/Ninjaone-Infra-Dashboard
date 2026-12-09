@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from src.api.client import NinjaOneClient
@@ -23,7 +23,7 @@ def get_recent_activities(
         activity_type: e.g. 'PATCH_MANAGEMENT', 'CONDITION_TRIGGERED'
         page_size:     Items per page.
     """
-    since = datetime.utcnow() - timedelta(days=days)
+    since = datetime.now(timezone.utc) - timedelta(days=days)
     params: dict = {"pageSize": page_size, "after": int(since.timestamp())}
     if activity_type:
         params["type"] = activity_type
@@ -42,7 +42,7 @@ def get_device_activities(
     days: int = 30,
 ) -> list[Activity]:
     """Fetch activity log for a specific device."""
-    since = datetime.utcnow() - timedelta(days=days)
+    since = datetime.now(timezone.utc) - timedelta(days=days)
     params = {"pageSize": 200, "after": int(since.timestamp())}
     raw = client.get(f"/v2/device/{device_id}/activities", params=params)
     if not raw:

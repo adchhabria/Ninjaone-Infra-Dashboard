@@ -77,21 +77,39 @@ def get_device_os_security_patch_info(
     - 0 means compliant (no OS Cumulative or Security updates awaiting installation)
     - >= 1 means non-compliant
     """
-    from src.api.patches import is_os_security_or_cumulative_patch
+    from src.api.patches import is_os_security_or_cumulative_patch, DEFAULT_EXCLUDED_PRODUCTS
+    from src.metrics.os_compliance import _classify_os_family
 
     # 1. Evaluate uninstalled patch list if names are available
     has_selection = bool(selected_patch_titles and any(t and t.strip() for t in selected_patch_titles))
+    is_linux = (
+        _classify_os_family(
+            device.os.name if device.os else None,
+            node_class=device.node_class,
+            manufacturer=device.os.manufacturer if device.os else None,
+            device_role=device.device_role,
+        )
+        == "Linux"
+    )
     raw_uninstalled = getattr(device, "all_uninstalled_patch_names", None) or getattr(device, "os_security_patch_names", None)
     if raw_uninstalled:
-        matching_names = [
-            n for n in raw_uninstalled
-            if is_os_security_or_cumulative_patch(
-                n,
-                included_keywords=included_keywords,
-                excluded_products=excluded_products,
-                selected_patch_titles=selected_patch_titles,
-            )
-        ]
+        if is_linux and not has_selection:
+            # Linux OS packages (e.g. openssl, kernel, curl) do not use Windows "Cumulative/Security Update" naming
+            ex_list = [p.strip().lower() for p in (excluded_products if excluded_products is not None else DEFAULT_EXCLUDED_PRODUCTS) if p.strip()]
+            matching_names = [
+                n for n in raw_uninstalled
+                if n and n.strip() and not any(prod in n.lower() for prod in ex_list)
+            ]
+        else:
+            matching_names = [
+                n for n in raw_uninstalled
+                if is_os_security_or_cumulative_patch(
+                    n,
+                    included_keywords=included_keywords,
+                    excluded_products=excluded_products,
+                    selected_patch_titles=selected_patch_titles,
+                )
+            ]
         return len(matching_names), matching_names
 
     # If selective compliance mode is active and device has no uninstalled patch records, it is compliant
@@ -189,6 +207,7 @@ def compute_patch_metrics(
             "compliant_count": 0,
             "non_compliant_count": 0,
             "total_devices": 0,
+            "installed_patches": 0,
             "org_patch_table": [],
             "max_approved_patches": 0,
             "patch_type": p_type,
@@ -322,11 +341,14 @@ def compute_patch_metrics(
     server_total = len(server_devices)
     server_compliance_pct = round(server_compliant_count / server_total * 100, 1) if server_total > 0 else 100.0
 
+    installed_patches = sum(getattr(d, "installed_patch_count", 0) or 0 for d in devices)
+
     return {
         "patch_coverage_pct": patch_coverage_pct,
         "compliant_count": compliant_count,
         "non_compliant_count": non_compliant_count,
         "total_devices": total_devices,
+        "installed_patches": installed_patches,
         "org_patch_table": org_patch_table,
         "max_approved_patches": max_approved_patches,
         "patch_type": p_type,

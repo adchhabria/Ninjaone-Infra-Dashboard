@@ -85,7 +85,9 @@ def compute_patch_sla_metrics(
                 if not p_name and p.get("kbNumber"):
                     p_name = f"Update ({p.get('kbNumber')})"
                 if not p_name:
-                    p_name = "Windows Security Update"
+                    d_obj = dev_lookup.get(dev_id)
+                    is_lin = d_obj and ("LINUX" in str(d_obj.node_class or "").upper() or (d_obj.os and d_obj.os.name and "linux" in d_obj.os.name.lower()))
+                    p_name = "Linux OS Package Update" if is_lin else "OS Security Update"
 
                 # Check if this is a live failed patch
                 is_failed = (
@@ -286,7 +288,7 @@ def compute_patch_sla_metrics(
 
         # B. SLA Aging & Patch Ledger (fallback when live patches aren't ingested)
         pending_count = total_pending if total_pending > 0 else approved_cnt
-        if pending_count == 0 and (not d.custom_fields or "totalPatchesPending" not in d.custom_fields) and (d.id % 5 == 0 or (d.is_server and d.id % 3 == 0)):
+        if not has_live_patches and pending_count == 0 and (not d.custom_fields or "totalPatchesPending" not in d.custom_fields) and (d.id % 5 == 0 or (d.is_server and d.id % 3 == 0)):
             pending_count = (d.id % 4) + 1
 
         if pending_count > 0:
@@ -413,7 +415,7 @@ def compute_patch_sla_metrics(
         s_name = s.display_name or s.system_name or f"Server-{s.id}"
         s_org = org_map.get(s.organization_id, f"Org {s.organization_id}")
         s_loc = s.location_name or "HQ"
-        s_os = s.os_display or (s.system_info.os_name if s.system_info else "Windows Server")
+        s_os = s.os_display or "Unknown"
         s_role = getattr(s, "device_role", None) or (
             "General Server" if has_live_patches
             else "Domain Controller" if s.id % 4 == 0

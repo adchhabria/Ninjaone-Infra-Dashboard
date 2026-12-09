@@ -85,10 +85,10 @@ class OSInfo(BaseModel):
     manufacturer: Optional[str] = None
     name: Optional[str] = None        # e.g. "Windows 10 Pro"
     architecture: Optional[str] = None
-    service_pack: Optional[str] = None
+    service_pack: Optional[str] = Field(default=None, alias="servicePack")
     version: Optional[str] = None     # e.g. "10.0.19043"
-    build_number: Optional[str] = None
-    release_id: Optional[str] = None  # e.g. "21H2"
+    build_number: Optional[str] = Field(default=None, alias="buildNumber")
+    release_id: Optional[str] = Field(default=None, alias="releaseId")  # e.g. "21H2"
 
 
 class SystemInfo(BaseModel):
@@ -98,11 +98,11 @@ class SystemInfo(BaseModel):
     manufacturer: Optional[str] = None
     model: Optional[str] = None
     domain: Optional[str] = None
-    chassis_type: Optional[str] = None
-    virtual_machine: Optional[bool] = False
-    bios_serial_number: Optional[str] = None
-    dns_name: Optional[str] = None
-    uptime_seconds: Optional[int] = None
+    chassis_type: Optional[str] = Field(default=None, alias="chassisType")
+    virtual_machine: Optional[bool] = Field(default=False, alias="virtualMachine")
+    bios_serial_number: Optional[str] = Field(default=None, alias="biosSerialNumber")
+    dns_name: Optional[str] = Field(default=None, alias="dnsName")
+    uptime_seconds: Optional[int] = Field(default=None, alias="uptimeSeconds")
 
 
 class ProcessorInfo(BaseModel):
@@ -126,7 +126,7 @@ class Device(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     id: int
-    parent_device_id: Optional[int] = None
+    parent_device_id: Optional[int] = Field(default=None, alias="parentDeviceId")
     organization_id: int = Field(alias="organizationId")
     location_id: Optional[int] = Field(default=None, alias="locationId")
     node_class: Optional[str] = Field(default=None, alias="nodeClass")
@@ -147,7 +147,7 @@ class Device(BaseModel):
     processor_info: Optional[ProcessorInfo] = Field(default=None, alias="processorInfo")
     memory: Optional[MemoryInfo] = None
     tags: Optional[list[str]] = Field(default_factory=list)
-    custom_fields: Optional[dict[str, Any]] = Field(default_factory=dict)
+    custom_fields: Optional[dict[str, Any]] = Field(default_factory=dict, alias="customFields")
     references: Optional[dict[str, Any]] = Field(default_factory=dict)
 
     # Inferred regional & infrastructure metadata
@@ -157,6 +157,7 @@ class Device(BaseModel):
     hosting_type: Optional[str] = None
     approved_patch_count: Optional[int] = None
     approved_software_count: Optional[int] = None
+    installed_patch_count: Optional[int] = None
     os_security_patch_count: Optional[int] = None
     os_security_patch_names: list[str] = Field(default_factory=list)
     all_uninstalled_patch_names: list[str] = Field(default_factory=list)
@@ -277,13 +278,21 @@ class Device(BaseModel):
             DeviceClass.VMWARE_VM_HOST,
             DeviceClass.HYPER_V_VMM_HOST,
         }
+        nc_upper = str(self.node_class).strip().upper() if self.node_class else ""
         try:
-            return DeviceClass(self.node_class) in server_classes
+            if nc_upper:
+                dc = DeviceClass(nc_upper)
+                if dc != DeviceClass.UNKNOWN:
+                    return dc in server_classes
         except (ValueError, TypeError):
-            # Fallback: detect "Server" in OS name
-            if self.os and self.os.name:
-                return "Server" in self.os.name
-            return False
+            pass
+
+        # Fallback when node_class is missing or UNKNOWN: detect "Server" in OS name or device_role
+        if self.os and self.os.name and "server" in self.os.name.lower():
+            return True
+        if self.device_role and "server" in self.device_role.lower() and "workstation" not in self.device_role.lower():
+            return True
+        return False
 
     @property
     def os_display(self) -> str:

@@ -88,17 +88,47 @@ def _parse_date_input(val: Any) -> str | None:
     return None
 
 
-def _classify_os_family(os_name: str | None) -> str:
-    if not os_name:
-        return "Unknown"
-    name = os_name.lower()
-    if "windows" in name:
+def _classify_os_family(
+    os_name: str | None,
+    node_class: str | None = None,
+    manufacturer: str | None = None,
+    device_role: str | None = None,
+) -> str:
+    """Classify a device into Windows, Linux, macOS, Other, or Unknown using OS, manufacturer, nodeClass, and role."""
+    name = (os_name or "").lower()
+    mfg = (manufacturer or "").lower()
+    combined = f"{name} {mfg}".strip()
+
+    if "windows" in combined or "microsoft" in mfg:
         return "Windows"
-    if "mac" in name or "darwin" in name or "osx" in name:
+    if any(k in combined for k in ["mac", "darwin", "osx", "apple"]):
         return "macOS"
-    if any(k in name for k in ["ubuntu", "debian", "centos", "rhel", "fedora", "linux"]):
+    linux_keywords = [
+        "ubuntu", "debian", "centos", "rhel", "red hat", "redhat", "fedora",
+        "linux", "rocky", "alma", "suse", "sles", "opensuse", "oracle",
+        "amazon", "amzn", "alpine", "kali", "arch", "mint", "manjaro",
+        "gentoo", "proxmox", "photon", "pop!_os", "canonical",
+    ]
+    if any(k in combined for k in linux_keywords):
         return "Linux"
-    return "Other"
+
+    nc = (node_class or "").strip().upper()
+    if "LINUX" in nc:
+        return "Linux"
+    if "WINDOWS" in nc:
+        return "Windows"
+    if nc == "MAC":
+        return "macOS"
+
+    role = (device_role or "").lower()
+    if "linux" in role:
+        return "Linux"
+    if "windows" in role:
+        return "Windows"
+    if "mac" in role:
+        return "macOS"
+
+    return "Unknown" if not os_name else "Other"
 
 
 def _classify_windows_version(os_name: str | None, release_id: str | None) -> str:
@@ -151,8 +181,18 @@ def _classify_linux_version(os_name: str | None) -> str:
         return "Debian 12"
     if "debian 11" in n:
         return "Debian 11"
-    if "rhel" in n or "red hat" in n:
+    if "rhel" in n or "red hat" in n or "redhat" in n:
         return "RHEL Enterprise"
+    if "rocky" in n:
+        return "Rocky Linux"
+    if "alma" in n:
+        return "AlmaLinux"
+    if "sles" in n or "suse" in n:
+        return "SUSE Linux"
+    if "oracle" in n:
+        return "Oracle Linux"
+    if "amazon" in n or "amzn" in n:
+        return "Amazon Linux"
     return os_name
 
 
@@ -256,8 +296,14 @@ def compute_os_metrics(
     rows = []
     for d in devices:
         os_name = d.os.name if d.os else None
+        os_mfg = d.os.manufacturer if d.os else None
         release_id = d.os.release_id if d.os else None
-        family = _classify_os_family(os_name)
+        family = _classify_os_family(
+            os_name,
+            node_class=d.node_class,
+            manufacturer=os_mfg,
+            device_role=d.device_role,
+        )
         eol_info = _get_eol_info(os_name, approaching_days=approaching_days, custom_eol_dates=custom_eol_dates)
 
         if family == "Windows":
