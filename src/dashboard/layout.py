@@ -989,8 +989,52 @@ def build_body(
     role_opts = getattr(data, "role_options", None) or list({d.device_role for d in data.devices_raw if getattr(d, "device_role", None)})
     region_opts = getattr(data, "region_options", None)
 
+    data_status = getattr(data, "data_status", "live")
+    data_error = getattr(data, "data_error", None)
+    status_banner = None
+    if data_status == "error":
+        status_banner = dbc.Container(
+            dbc.Alert(
+                [
+                    html.Strong("⚠️ Live NinjaOne Query Failed: "),
+                    html.Span(data_error or "Unable to retrieve live data from NinjaOne API. Sample data is NOT shown to protect compliance accuracy. Verify credentials or click Refresh."),
+                ],
+                color="danger",
+                className="mb-3",
+            ),
+            fluid=True,
+        )
+    elif data_status == "stale":
+        fetched_str = data.fetched_at.strftime("%Y-%m-%d %H:%M UTC") if getattr(data, "fetched_at", None) else "unknown time"
+        err_suffix = f" ({data_error})" if data_error else ""
+        status_banner = dbc.Container(
+            dbc.Alert(
+                [
+                    html.Strong("⏳ Stale Cached Live Data: "),
+                    html.Span(f"Displaying previously cached NinjaOne data from {fetched_str} while refreshing{err_suffix}."),
+                ],
+                color="warning",
+                className="mb-3",
+            ),
+            fluid=True,
+        )
+    elif data_status == "demo":
+        status_banner = dbc.Container(
+            dbc.Alert(
+                [
+                    html.Strong("🧪 Demo Mode: "),
+                    html.Span("Displaying sample demonstration dataset (not live NinjaOne compliance data). Sign in via Settings to connect live."),
+                ],
+                color="info",
+                className="mb-3 py-2",
+                style={"fontSize": "0.85rem"},
+            ),
+            fluid=True,
+        )
+
     return html.Div(
         [
+            status_banner if status_banner is not None else html.Div(),
             # Multi-Dimensional Dropdown Filter Bar
             dbc.Container(
                 dbc.Row(

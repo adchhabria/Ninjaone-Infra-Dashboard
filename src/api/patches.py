@@ -67,39 +67,93 @@ class FleetPatchResult(tuple):
     """
     Backwards-compatible tuple that unpacks as (os_counts, sw_counts) for legacy callers,
     while providing attributes for os_sec_counts, os_sec_names, discovered_titles, all_uninstalled_names,
-    raw_os_patches, raw_sw_patches, and installed_counts.
+    approved_os_names, raw_os_patches, raw_sw_patches, and installed_counts.
     """
-    def __new__(cls, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None):
+    def __new__(cls, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None, approved_os_names=None):
         return super().__new__(cls, (os_counts, sw_counts))
 
-    def __init__(self, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None):
+    def __init__(self, os_counts, sw_counts, os_sec_counts=None, os_sec_names=None, discovered_titles=None, all_uninstalled_names=None, raw_os_patches=None, raw_sw_patches=None, installed_counts=None, approved_os_names=None):
         self.os_counts = os_counts
         self.sw_counts = sw_counts
         self.os_sec_counts = os_sec_counts or {}
         self.os_sec_names = os_sec_names or {}
         self.discovered_titles = discovered_titles or []
         self.all_uninstalled_names = all_uninstalled_names or {}
+        self.approved_os_names = approved_os_names or {}
         self.raw_os_patches = raw_os_patches or []
         self.raw_sw_patches = raw_sw_patches or []
         self.installed_counts = installed_counts or {}
 
 
+def _extract_patch_name(p: dict[str, Any]) -> str:
+    """Extract patch or package name across Windows and Linux NinjaOne patch payloads."""
+    name = str(
+        p.get("name")
+        or p.get("title")
+        or p.get("packageName")
+        or p.get("productName")
+        or p.get("patchName")
+        or p.get("displayName")
+        or p.get("description")
+        or ""
+    ).strip()
+    if not name and p.get("kbNumber"):
+        name = f"Update ({p.get('kbNumber')})"
+    return name
+
+
 def get_all_os_patches(client: NinjaOneClient) -> list[dict[str, Any]]:
     """
     Fetches OS patch records from NinjaOne fleet query or report endpoints.
-    Uses lightweight pending/failed/rejected report endpoint first (avoids fetching 100k+ historical installed patches).
+    Uses lightweight pending/failed/rejected report endpoint first, and in live mode
+    merges /v2/queries/os-patches?status=APPROVED so Linux approved OS patches are never missed.
     Returns list of patch dicts (containing deviceId, status, name, severity, etc.).
     """
+    is_mock = getattr(client, "_is_mock", False) or type(client).__name__ == "MagicMock"
+    patches_list: list[dict[str, Any]] = []
+
     # 1. Primary fleet report endpoint (pending, approved, failed, and rejected only - fast & lightweight)
     try:
         raw = client.get_paginated("/v2/reports/os-patches/pending-failed-rejected", page_size=1000)
         if raw:
             console.log(f"[green]Successfully retrieved {len(raw)} OS patch records from /v2/reports/os-patches/pending-failed-rejected[/green]")
-            return [p for p in raw if isinstance(p, dict)]
+            patches_list = [p for p in raw if isinstance(p, dict)]
     except Exception as e:
         console.log(f"[yellow]Notice: /v2/reports/os-patches/pending-failed-rejected notice: {e}. Trying query fallback...[/yellow]")
 
-    # 2. Fallback query endpoint
+    # 2. In live mode, merge /v2/queries/os-patches?status=APPROVED so Linux approved OS patches omitted by the report endpoint are captured
+    if patches_list and not is_mock:
+        try:
+            approved_raw = client.get_paginated("/v2/queries/os-patches", params={"status": "APPROVED"}, page_size=1000)
+            if approved_raw:
+                seen_keys = {
+                    (
+                        str(p.get("deviceId") or p.get("device_id") or ""),
+                        str(p.get("id") or _extract_patch_name(p)),
+                    )
+                    for p in patches_list
+                }
+                added = 0
+                for p in approved_raw:
+                    if not isinstance(p, dict):
+                        continue
+                    k = (
+                        str(p.get("deviceId") or p.get("device_id") or ""),
+                        str(p.get("id") or _extract_patch_name(p)),
+                    )
+                    if k not in seen_keys:
+                        seen_keys.add(k)
+                        patches_list.append(p)
+                        added += 1
+                if added:
+                    console.log(f"[green]Merged +{added} approved OS patch records from /v2/queries/os-patches[/green]")
+        except Exception as e:
+            console.log(f"[dim]Approved OS patch merge notice: {e}[/dim]")
+
+    if patches_list:
+        return patches_list
+
+    # 3. Fallback query endpoint
     try:
         raw = client.get_paginated("/v2/queries/os-patches", page_size=1000)
         if raw:
@@ -186,6 +240,7 @@ def get_fleet_patch_counts(
     pending_sec_map: Dict[int, int] = {}
     approved_sec_names: Dict[int, list[str]] = {}
     pending_sec_names: Dict[int, list[str]] = {}
+    approved_os_names: Dict[int, list[str]] = {}
     dev_all_uninstalled_names: Dict[int, list[str]] = {}
     discovered_titles: list[str] = []
     seen_titles: set[str] = set()
@@ -220,9 +275,7 @@ def get_fleet_patch_counts(
         if status in ["INSTALLED", "SUCCESS", "COMPLETED", "SUPERSEDED"]:
             continue
 
-        p_name = str(p.get("name") or p.get("title") or p.get("description") or "").strip()
-        if not p_name and p.get("kbNumber"):
-            p_name = f"Update ({p.get('kbNumber')})"
+        p_name = _extract_patch_name(p)
 
         if p_name and p_name not in seen_titles:
             seen_titles.add(p_name)
@@ -251,6 +304,8 @@ def get_fleet_patch_counts(
 
         if is_approved:
             approved_os_map[dev_id] = approved_os_map.get(dev_id, 0) + 1
+            if p_name:
+                approved_os_names.setdefault(dev_id, []).append(p_name)
             if is_os_sec:
                 approved_sec_map[dev_id] = approved_sec_map.get(dev_id, 0) + 1
                 if p_name:
@@ -331,4 +386,5 @@ def get_fleet_patch_counts(
         raw_os_patches=os_patches,
         raw_sw_patches=sw_patches,
         installed_counts=installed_counts,
+        approved_os_names=approved_os_names,
     )

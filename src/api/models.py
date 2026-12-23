@@ -160,6 +160,7 @@ class Device(BaseModel):
     installed_patch_count: Optional[int] = None
     os_security_patch_count: Optional[int] = None
     os_security_patch_names: list[str] = Field(default_factory=list)
+    approved_os_patch_names: list[str] = Field(default_factory=list)
     all_uninstalled_patch_names: list[str] = Field(default_factory=list)
     device_role: Optional[str] = None
 

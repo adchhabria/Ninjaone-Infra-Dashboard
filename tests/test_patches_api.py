@@ -139,3 +139,27 @@ class TestPatchesAPI:
         ]
         _, sw_counts = get_fleet_patch_counts(client)
         assert sw_counts.get(501) == 1
+
+    def test_get_all_os_patches_merges_live_approved_linux_patches(self):
+        """Verify live mode merges /v2/queries/os-patches?status=APPROVED so Linux approved patches aren't missed."""
+        class LiveClient:
+            _is_mock = False
+
+            def __init__(self):
+                self.calls = []
+
+            def get_paginated(self, endpoint, params=None, page_size=500, max_items=100000):
+                self.calls.append((endpoint, params))
+                if endpoint == "/v2/reports/os-patches/pending-failed-rejected":
+                    return [{"deviceId": 10, "id": 1, "status": "APPROVED", "name": "KB5044281"}]
+                if endpoint == "/v2/queries/os-patches" and (params or {}).get("status") == "APPROVED":
+                    return [
+                        {"deviceId": 10, "id": 1, "status": "APPROVED", "name": "KB5044281"},
+                        {"deviceId": 20, "id": 2, "status": "APPROVED", "packageName": "openssl"},
+                    ]
+                return []
+
+        client = LiveClient()
+        res = get_all_os_patches(client)
+        assert len(res) == 2
+        assert any(p.get("deviceId") == 20 and p.get("packageName") == "openssl" for p in res)

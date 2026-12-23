@@ -8,6 +8,7 @@ batch launcher on Windows to replace the running binary and relaunch.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -132,14 +133,27 @@ def check_for_updates() -> dict:
                 published = data.get("published_at", "")[:10]
                 html_url = data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases")
 
-                # Find .exe asset if available, else zipball
+                # Find .exe asset and optional SHA-256 checksum/digest from tagged release
                 download_url = ""
+                expected_sha256 = ""
+                checksum_url = ""
+                exe_name = ""
                 for asset in data.get("assets", []):
-                    if asset.get("name", "").lower().endswith(".exe"):
+                    a_name = asset.get("name", "")
+                    a_lower = a_name.lower()
+                    if a_lower.endswith(".exe") and not download_url:
                         download_url = asset.get("browser_download_url", "")
-                        break
-                if not download_url:
-                    download_url = data.get("zipball_url", html_url)
+                        exe_name = a_name
+                        digest = str(asset.get("digest") or "").strip()
+                        if digest.lower().startswith("sha256:"):
+                            expected_sha256 = digest.split(":", 1)[1].strip().lower()
+                    elif a_lower.endswith(".sha256") or a_lower in ("sha256sums", "sha256sums.txt", "checksums.txt"):
+                        checksum_url = asset.get("browser_download_url", "")
+
+                if not expected_sha256 and body:
+                    m_sha = re.search(r"sha256\s*[:=]\s*([0-9a-fA-F]{64})", body)
+                    if m_sha:
+                        expected_sha256 = m_sha.group(1).lower()
 
                 newer = is_newer_version(latest_v, CURRENT_VERSION)
 
@@ -152,6 +166,9 @@ def check_for_updates() -> dict:
                     "release_notes": body,
                     "published_at": published,
                     "download_url": download_url,
+                    "expected_sha256": expected_sha256,
+                    "checksum_url": checksum_url,
+                    "asset_name": exe_name,
                     "html_url": html_url,
                     "message": "Update available!" if newer else "You are running the latest version.",
                 }
@@ -217,13 +234,50 @@ def download_file(url: str, target_path: str, progress_callback: Optional[Callab
     return True
 
 
-def start_auto_update(download_url: str) -> tuple[bool, str]:
+def compute_file_sha256(file_path: str) -> str:
+    """Compute lowercase hex SHA-256 digest for a file."""
+    h = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(262144), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _resolve_expected_sha256(expected_sha256: Optional[str] = None, checksum_url: Optional[str] = None) -> str:
+    """Resolve and validate a 64-char SHA-256 hex digest from direct input or a release checksum asset."""
+    if expected_sha256:
+        cleaned = str(expected_sha256).strip().lower()
+        if cleaned.startswith("sha256:"):
+            cleaned = cleaned.split(":", 1)[1].strip()
+        if re.fullmatch(r"[0-9a-f]{64}", cleaned):
+            return cleaned
+
+    if checksum_url:
+        headers = {"User-Agent": "NinjaOne-Dashboard-Updater"}
+        req = urllib.request.Request(checksum_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+            m = re.search(r"\b([0-9a-fA-F]{64})\b", text)
+            if m:
+                return m.group(1).lower()
+
+    return ""
+
+
+def start_auto_update(
+    download_url: str,
+    expected_sha256: Optional[str] = None,
+    checksum_url: Optional[str] = None,
+) -> tuple[bool, str]:
     """
-    Launch asynchronous background update download and self-restart.
+    Launch asynchronous background update download from a tagged release and verify SHA-256 before staging.
     Does not block the caller or UI thread.
     """
     if not download_url:
-        return False, "No download URL provided."
+        return False, "No tagged release executable download URL provided."
+
+    if not expected_sha256 and not checksum_url:
+        return False, "Release update rejected: missing SHA-256 checksum for integrity verification."
 
     with _UPDATE_LOCK:
         if _UPDATE_STATE["status"] in ("downloading", "restarting"):
@@ -233,21 +287,37 @@ def start_auto_update(download_url: str) -> tuple[bool, str]:
         _UPDATE_STATE["downloaded_mb"] = 0.0
         _UPDATE_STATE["total_mb"] = 0.0
         _UPDATE_STATE["error"] = None
-        _UPDATE_STATE["message"] = "Initializing update download..."
+        _UPDATE_STATE["message"] = "Initializing verified release download..."
 
-    t = threading.Thread(target=_run_update_download, args=(download_url,), daemon=True)
+    t = threading.Thread(
+        target=_run_update_download,
+        args=(download_url, expected_sha256, checksum_url),
+        daemon=True,
+    )
     t.start()
     return True, "Update download started in background."
 
 
-def apply_update_and_restart(download_url: str) -> tuple[bool, str]:
+def apply_update_and_restart(
+    download_url: str,
+    expected_sha256: Optional[str] = None,
+    checksum_url: Optional[str] = None,
+) -> tuple[bool, str]:
     """Compatibility wrapper that initiates asynchronous auto-update."""
-    return start_auto_update(download_url)
+    return start_auto_update(download_url, expected_sha256=expected_sha256, checksum_url=checksum_url)
 
 
-def _run_update_download(download_url: str) -> None:
-    """Background worker that downloads the asset, updates via git or binary payload, and stages restart."""
+def _run_update_download(
+    download_url: str,
+    expected_sha256: Optional[str] = None,
+    checksum_url: Optional[str] = None,
+) -> None:
+    """Background worker that downloads a tagged release .exe, verifies SHA-256 checksum, and stages restart."""
     try:
+        resolved_sha = _resolve_expected_sha256(expected_sha256, checksum_url)
+        if not resolved_sha:
+            raise ValueError("Checksum verification failed: could not resolve a valid SHA-256 digest for this release.")
+
         temp_dir = tempfile.gettempdir()
         downloaded_file = os.path.join(temp_dir, "Ninjaone_Update_Payload.exe")
 
@@ -261,52 +331,8 @@ def _run_update_download(download_url: str) -> None:
             )
 
         target_dir = os.path.dirname(current_target)
-        git_dir = os.path.join(target_dir, ".git")
 
-        # Check if we are running in a git-managed repository
-        if os.path.exists(git_dir):
-            _set_update_state(
-                status="downloading",
-                progress=25,
-                downloaded_mb=0.0,
-                total_mb=0.0,
-                message="Checking Git repository and pulling latest changes...",
-            )
-            try:
-                git_res = subprocess.run(
-                    ["git", "pull", "origin", "main"],
-                    cwd=target_dir,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                if git_res.returncode == 0:
-                    _set_update_state(
-                        status="completed",
-                        progress=100,
-                        downloaded_mb=0.0,
-                        total_mb=0.0,
-                        message=f"Git pull succeeded! {git_res.stdout.strip() or 'Latest updates applied.'}",
-                    )
-                    # Also write restart batch for git if user chooses to restart
-                    batch_path = os.path.join(temp_dir, "ninjaone_updater.bat")
-                    batch_content = f"""@echo off
-timeout /t 3 /nobreak > nul
-cd /d "{target_dir}"
-if exist "{current_target}" (
-    start "" "{current_target}"
-) else (
-    start "" python launcher.py
-)
-"""
-                    with open(batch_path, "w", encoding="utf-8") as f:
-                        f.write(batch_content)
-                    return
-            except Exception as ge:
-                # If git pull failed (e.g. git not installed or uncommitted diff), fall back to asset download
-                pass
-
-        # 1. Download payload with progress tracking
+        # 1. Download tagged release payload with progress tracking
         headers = {"User-Agent": "NinjaOne-Dashboard-Updater"}
         req = urllib.request.Request(download_url, headers=headers)
         with urllib.request.urlopen(req, timeout=300) as response, open(downloaded_file, "wb") as out_file:
@@ -332,7 +358,18 @@ if exist "{current_target}" (
                     message=f"Downloading update: {dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)",
                 )
 
-        # 2. Write self-updating Windows batch script
+        # 2. Verify SHA-256 checksum before staging replacement
+        actual_sha = compute_file_sha256(downloaded_file)
+        if actual_sha != resolved_sha:
+            try:
+                os.remove(downloaded_file)
+            except OSError:
+                pass
+            raise ValueError(
+                f"Checksum verification failed (expected {resolved_sha[:12]}..., got {actual_sha[:12]}...). Update aborted."
+            )
+
+        # 3. Write self-updating Windows batch script (binary replacement only, no git pull)
         batch_path = os.path.join(temp_dir, "ninjaone_updater.bat")
 
         batch_content = f"""@echo off
@@ -341,9 +378,6 @@ if exist "{current_target}.old" del /F /Q "{current_target}.old" > nul 2>&1
 if exist "{current_target}" move /Y "{current_target}" "{current_target}.old" > nul 2>&1
 copy /Y "{downloaded_file}" "{current_target}" > nul 2>&1
 cd /d "{target_dir}"
-if exist ".git" (
-    git pull origin main > nul 2>&1
-)
 start "" "{current_target}"
 del /F /Q "{downloaded_file}" > nul 2>&1
 del /F /Q "{current_target}.old" > nul 2>&1

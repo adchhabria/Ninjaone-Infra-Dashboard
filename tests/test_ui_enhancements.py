@@ -491,6 +491,25 @@ def test_header_navbar_no_update_or_share_button():
     assert "auto-update-check-interval" not in layout_str
 
 
+def test_oauth_callback_prevents_ssti_and_defaults_to_localhost(monkeypatch):
+    """Verify /callback escapes Jinja2 expressions (no SSTI) and app.py defaults host to 127.0.0.1."""
+    from src.dashboard.app import create_app
+    from scripts.generate_sample_data import get_mock_dashboard_data
+
+    dash_app = create_app(lambda **kw: get_mock_dashboard_data())
+    client = dash_app.server.test_client()
+
+    resp = client.get("/callback?error={{7*7}}&error_description={{7*7}}")
+    assert resp.status_code == 400
+    body = resp.get_data(as_text=True)
+    assert "49" not in body
+    assert "{{7*7}}" in body
+
+    from pathlib import Path
+    app_src = Path("src/dashboard/app.py").read_text(encoding="utf-8")
+    assert 'os.getenv("DASH_HOST", "127.0.0.1")' in app_src
+
+
 
 
 

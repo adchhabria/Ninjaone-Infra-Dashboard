@@ -217,29 +217,29 @@ def create_app(get_data_fn=None) -> dash.Dash:
         error_description = request.args.get("error_description", "")
 
         if error:
-            html_content = f"""
+            html_content = """
             <!DOCTYPE html>
             <html>
             <head>
                 <title>NinjaOne Login Failed</title>
                 <style>
-                    body {{ font-family: 'Segoe UI', sans-serif; background: #0D1117; color: #E6EDF3; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }}
-                    .card {{ background: #161B22; border: 1px solid #F44336; border-radius: 10px; padding: 30px; text-align: center; max-width: 480px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }}
-                    h2 {{ color: #F44336; margin-top: 0; }}
-                    p {{ font-size: 0.9rem; color: #8B949E; line-height: 1.5; }}
-                    a {{ color: #2F81F7; text-decoration: none; font-weight: bold; }}
+                    body { font-family: 'Segoe UI', sans-serif; background: #0D1117; color: #E6EDF3; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+                    .card { background: #161B22; border: 1px solid #F44336; border-radius: 10px; padding: 30px; text-align: center; max-width: 480px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+                    h2 { color: #F44336; margin-top: 0; }
+                    p { font-size: 0.9rem; color: #8B949E; line-height: 1.5; }
+                    a { color: #2F81F7; text-decoration: none; font-weight: bold; }
                 </style>
             </head>
             <body>
                 <div class="card">
                     <h2>❌ Authorization Cancelled or Failed</h2>
-                    <p><b>{error}</b>: {error_description}</p>
+                    <p><b>{{ error }}</b>: {{ error_description }}</p>
                     <p style="margin-top: 20px;"><a href="/">⬅ Return to Dashboard</a></p>
                 </div>
             </body>
             </html>
             """
-            return render_template_string(html_content), 400
+            return render_template_string(html_content, error=error, error_description=error_description), 400
 
         if not code or not state:
             return "Missing authorization code or state parameter", 400
@@ -275,29 +275,29 @@ def create_app(get_data_fn=None) -> dash.Dash:
             """
             return render_template_string(html_content)
         else:
-            html_content = f"""
+            html_content = """
             <!DOCTYPE html>
             <html>
             <head>
                 <title>NinjaOne Authentication Error</title>
                 <style>
-                    body {{ font-family: 'Segoe UI', sans-serif; background: #0D1117; color: #E6EDF3; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }}
-                    .card {{ background: #161B22; border: 1px solid #F44336; border-radius: 10px; padding: 30px; text-align: center; max-width: 480px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }}
-                    h2 {{ color: #F44336; margin-top: 0; }}
-                    p {{ font-size: 0.9rem; color: #8B949E; line-height: 1.5; }}
-                    a {{ color: #2F81F7; text-decoration: none; font-weight: bold; }}
+                    body { font-family: 'Segoe UI', sans-serif; background: #0D1117; color: #E6EDF3; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+                    .card { background: #161B22; border: 1px solid #F44336; border-radius: 10px; padding: 30px; text-align: center; max-width: 480px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+                    h2 { color: #F44336; margin-top: 0; }
+                    p { font-size: 0.9rem; color: #8B949E; line-height: 1.5; }
+                    a { color: #2F81F7; text-decoration: none; font-weight: bold; }
                 </style>
             </head>
             <body>
                 <div class="card">
                     <h2>❌ Authentication Error</h2>
-                    <p>{msg}</p>
+                    <p>{{ msg }}</p>
                     <p style="margin-top: 20px;"><a href="/">⬅ Return to Dashboard</a></p>
                 </div>
             </body>
             </html>
             """
-            return render_template_string(html_content), 400
+            return render_template_string(html_content, msg=msg), 400
 
     # -----------------------------------------------------------------------
     # -----------------------------------------------------------------------
@@ -454,6 +454,7 @@ def main():
     parser = argparse.ArgumentParser(description="NinjaOne IT Compliance Dashboard")
     parser.add_argument("--demo", action="store_true", help="Force demo mode with sample dataset")
     parser.add_argument("--port", type=int, default=int(os.getenv("DASH_PORT", 8050)))
+    parser.add_argument("--host", type=str, default=os.getenv("DASH_HOST", "127.0.0.1"))
     parser.add_argument("--debug", action="store_true",
                         default=os.getenv("DASH_DEBUG", "false").lower() == "true")
     args = parser.parse_args()
@@ -473,10 +474,10 @@ def main():
 
     app = create_app(coordinator.get_dashboard_data)
 
-    console.print(f"\n[bold green]Dashboard live at:[/bold green] http://localhost:{args.port}")
+    console.print(f"\n[bold green]Dashboard live at:[/bold green] http://{args.host}:{args.port}")
     console.print("[dim]Press Ctrl+C to exit.[/dim]\n")
 
-    app.run(debug=args.debug, port=args.port, host="0.0.0.0")
+    app.run(debug=args.debug, port=args.port, host=args.host)
 
 
 if __name__ == "__main__":

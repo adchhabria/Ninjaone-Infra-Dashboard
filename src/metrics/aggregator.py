@@ -194,6 +194,10 @@ class DashboardData:
 
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
+    # Data provenance / freshness indicator ("live" | "stale" | "error" | "demo")
+    data_status: str = "live"
+    data_error: Optional[str] = None
+
     # Active Filters
     active_org_id: Optional[int] = None
     active_region: Optional[str] = None
@@ -788,6 +792,8 @@ class MetricsAggregator:
         ytd_trend: dict[str, float] | None = None,
     ) -> DashboardData:
         def _hashable(v):
+            if isinstance(v, dict):
+                return tuple(sorted((str(k), _hashable(val)) for k, val in v.items()))
             if isinstance(v, (list, tuple, set)):
                 return tuple(sorted(str(x) for x in v))
             return v
@@ -806,12 +812,17 @@ class MetricsAggregator:
             _hashable(included_keywords),
             _hashable(excluded_products),
             _hashable(selected_patch_titles),
+            _hashable(custom_eol_dates),
+            _hashable(ytd_trend),
         )
 
         if not force_refresh and slice_key in self._slice_cache:
             return self._slice_cache[slice_key]
 
         cache_key = "raw_api_payload"
+        data_status = "live"
+        data_error: Optional[str] = None
+
         if force_refresh:
             self._cache.clear()
             self._slice_cache.clear()
@@ -839,11 +850,21 @@ class MetricsAggregator:
                                     console.log(f"[yellow]Background cache refresh error: {e}[/yellow]")
                         threading.Thread(target=_bg_refresh, daemon=True).start()
                         raw_bundle = stale_bundle
+                        data_status = "stale"
                     else:
                         console.log("[bold cyan]Fetching fresh data from NinjaOne API (parallel ingestion)...[/bold cyan]")
-                        raw_bundle = self._fetch_raw()
-                        self._cache.set(cache_key, raw_bundle)
-                        self._slice_cache.clear()
+                        try:
+                            raw_bundle = self._fetch_raw()
+                            self._cache.set(cache_key, raw_bundle)
+                            self._slice_cache.clear()
+                        except Exception as e:
+                            if stale_bundle is not None:
+                                console.log(f"[yellow]Live fetch failed ({e}); serving labelled stale cache.[/yellow]")
+                                raw_bundle = stale_bundle
+                                data_status = "stale"
+                                data_error = str(e)
+                            else:
+                                raise
 
         if len(raw_bundle) >= 5:
             orgs, devices, activities, raw_os, raw_sw = raw_bundle[:5]
@@ -872,7 +893,10 @@ class MetricsAggregator:
             raw_os_patches=raw_os,
             raw_sw_patches=raw_sw,
         )
-        self._slice_cache[slice_key] = computed
+        computed.data_status = data_status
+        computed.data_error = data_error
+        if data_status == "live":
+            self._slice_cache[slice_key] = computed
         return computed
 
     def _fetch_raw(self) -> tuple[list[Organization], list[Device], list[Activity], list[dict], list[dict]]:
@@ -991,6 +1015,9 @@ class MetricsAggregator:
             if hasattr(patch_result, "os_sec_counts") and d.id in patch_result.os_sec_counts:
                 d.os_security_patch_count = patch_result.os_sec_counts[d.id]
                 d.os_security_patch_names = patch_result.os_sec_names.get(d.id, [])
+
+            if hasattr(patch_result, "approved_os_names") and d.id in patch_result.approved_os_names:
+                d.approved_os_patch_names = patch_result.approved_os_names[d.id]
 
             if hasattr(patch_result, "all_uninstalled_names") and d.id in patch_result.all_uninstalled_names:
                 d.all_uninstalled_patch_names = patch_result.all_uninstalled_names[d.id]

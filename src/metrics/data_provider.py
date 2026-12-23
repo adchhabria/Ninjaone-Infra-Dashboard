@@ -358,11 +358,25 @@ class DataCoordinator:
                     ytd_trend=ytd_trend,
                 )
             except Exception as e:
-                print(f"[!] Live data query notice (returning fallback for this request): {e}")
+                print(f"[!] Live data query error (NOT falling back to mock data): {e}")
                 self._last_error = str(e)
+                return DashboardData(
+                    data_status="error",
+                    data_error=str(e),
+                    active_org_id=active_org_id,
+                    active_region=active_region,
+                    active_location=active_location,
+                    active_os_family=active_os_family,
+                    active_roles=active_roles,
+                    active_patch_type=active_patch_type or "both",
+                    active_filter_label="Live Data Unavailable (Query Error)",
+                    patch_red=patch_red,
+                    patch_amber=patch_amber,
+                    patch_green=patch_green,
+                )
 
-        # Fallback to mock data
-        return get_mock_dashboard_data(
+        # Explicit Demo / Unauthenticated Mode
+        mock_data = get_mock_dashboard_data(
             active_org_id=active_org_id,
             active_region=active_region,
             active_location=active_location,
@@ -379,6 +393,8 @@ class DataCoordinator:
             selected_patch_titles=selected_patch_titles,
             ytd_trend=ytd_trend,
         )
+        mock_data.data_status = "demo"
+        return mock_data
 
 
 # Global Singleton Coordinator

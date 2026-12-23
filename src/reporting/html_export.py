@@ -168,6 +168,16 @@ def generate_html_report(
         </tr>
         """
 
+    data_status = getattr(data, "data_status", "live")
+    data_error = getattr(data, "data_error", None)
+    status_badge_html = ""
+    if data_status == "error":
+        status_badge_html = f'<span class="badge rag-red ms-2" title="{data_error or ""}">LIVE DATA ERROR</span>'
+    elif data_status == "stale":
+        status_badge_html = '<span class="badge rag-amber ms-2">STALE CACHED DATA</span>'
+    elif data_status == "demo":
+        status_badge_html = '<span class="badge badge-scope ms-2">DEMO / SAMPLE DATA</span>'
+
     overall_rag_class = "rag-green" if data.compliance_rag == "GREEN" else "rag-amber" if data.compliance_rag == "AMBER" else "rag-red"
 
     offline_count = max(0, data.total_devices - data.online_devices)
@@ -507,7 +517,7 @@ def generate_html_report(
                     NinjaOne IT Infrastructure &amp; Compliance Dashboard
                 </h4>
                 <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">
-                    Scope: <span class="badge badge-scope">{data.active_filter_label}</span>
+                    Scope: <span class="badge badge-scope">{data.active_filter_label}</span>{status_badge_html}
                     &nbsp;&bull;&nbsp; Generated: <strong>{now_str}</strong>
                 </div>
             </div>

@@ -575,5 +575,68 @@ class TestServerComplianceAndCustomEOL:
         assert sla["total_pending_patches"] == 1
         assert all(r["device_id"] == 6 for r in sla["patch_detail_rows"])
 
+    def test_aggregator_cache_key_respects_ytd_trend_and_custom_eol_dates(self):
+        """Verify changing ytd_trend or custom_eol_dates invalidates slice cache instead of returning stale data."""
+        from unittest.mock import MagicMock
+        from src.api.models import OSInfo
+        from src.metrics.aggregator import MetricsAggregator
+
+        agg = MetricsAggregator(MagicMock(), cache_ttl=300)
+        orgs = [Organization(id=1, name="Acme")]
+        devs = [Device(id=1, organizationId=1, nodeClass="WINDOWS_SERVER", displayName="SRV-1", os=OSInfo(name="Windows Server 2022"))]
+        agg._cache.set("raw_api_payload", (orgs, devs, [], [], []))
+
+        res1 = agg.get_dashboard_data(ytd_trend={"Oct-26": 91.0}, custom_eol_dates={"Windows Server 2022": "10/14/2035"})
+        assert res1.ytd_trend["Oct-26"] == 91.0
+        assert res1.eol_risk_count == 0
+
+        res2 = agg.get_dashboard_data(ytd_trend={"Oct-26": 77.5}, custom_eol_dates={"Windows Server 2022": "01/01/2020"})
+        assert res2.ytd_trend["Oct-26"] == 77.5
+        assert res2.eol_risk_count == 1
+
+    def test_data_provider_no_silent_mock_fallback_on_live_error(self):
+        """Verify DataCoordinator returns explicit error state (never mock data) if live query fails."""
+        from unittest.mock import MagicMock
+        from src.metrics.data_provider import DataCoordinator
+
+        coord = DataCoordinator.__new__(DataCoordinator)
+        coord._is_live = True
+        coord._last_error = None
+        coord._aggregator = MagicMock()
+        coord._aggregator.get_dashboard_data.side_effect = RuntimeError("NinjaOne 503 Timeout")
+
+        res = coord.get_dashboard_data()
+        assert res.data_status == "error"
+        assert "NinjaOne 503 Timeout" in (res.data_error or "")
+        assert res.total_devices == 0
+
+    def test_linux_patch_coverage_uses_approved_os_patch_count(self):
+        """Verify Linux compliance is decided by approved OS patch count (0=Compliant, >=1=Non-Compliant)."""
+        from src.api.models import OSInfo
+
+        d_lin_approved = Device(
+            id=960,
+            organizationId=1,
+            nodeClass="LINUX_SERVER",
+            displayName="LIN-APPROVED",
+            os=OSInfo(name="Ubuntu 22.04 LTS"),
+            approved_patch_count=3,
+            approved_os_patch_names=["openssl", "curl", "sudo"],
+        )
+        d_lin_pending_only = Device(
+            id=961,
+            organizationId=1,
+            nodeClass="LINUX_SERVER",
+            displayName="LIN-ZERO-APPROVED",
+            os=OSInfo(name="Ubuntu 22.04 LTS"),
+            approved_patch_count=0,
+            approved_os_patch_names=[],
+        )
+
+        res = compute_patch_metrics([d_lin_approved, d_lin_pending_only], org_name_map={1: "Linux Corp"}, patch_type="os")
+        assert res["compliant_count"] == 1
+        assert res["non_compliant_count"] == 1
+        assert res["patch_coverage_pct"] == 50.0
+
 
 

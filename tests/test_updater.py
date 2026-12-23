@@ -99,9 +99,42 @@ class TestUpdater:
     def test_start_auto_update_valid_url(self, mock_thread):
         from src.utils.updater import start_auto_update, reset_update_state
         reset_update_state()
-        ok, msg = start_auto_update("https://github.com/fake/url.exe")
+        ok, msg = start_auto_update("https://github.com/fake/url.exe", expected_sha256="a" * 64)
         assert ok is True
         mock_thread.return_value.start.assert_called_once()
         reset_update_state()
+
+    def test_start_auto_update_rejects_missing_checksum(self):
+        from src.utils.updater import start_auto_update
+        ok, msg = start_auto_update("https://github.com/fake/url.exe")
+        assert ok is False
+        assert "checksum" in msg.lower()
+
+    def test_run_update_download_rejects_sha256_mismatch(self, tmp_path, monkeypatch):
+        import io
+        from src.utils.updater import _run_update_download, get_update_state, reset_update_state
+
+        reset_update_state()
+        monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+
+        fake_resp = MagicMock()
+        fake_resp.headers = {"content-length": "11"}
+        fake_resp.read.side_effect = [b"hello world", b""]
+        fake_cm = MagicMock()
+        fake_cm.__enter__.return_value = fake_resp
+
+        with patch("urllib.request.urlopen", return_value=fake_cm):
+            _run_update_download("https://github.com/fake/app.exe", expected_sha256="0" * 64)
+
+        st = get_update_state()
+        assert st["status"] == "failed"
+        assert "Checksum verification failed" in (st["error"] or "")
+        assert not (tmp_path / "Ninjaone_Update_Payload.exe").exists()
+        reset_update_state()
+
+    def test_launcher_has_no_unattended_git_pull(self):
+        from pathlib import Path
+        launcher_src = Path("launcher.py").read_text(encoding="utf-8")
+        assert "git" not in launcher_src or "pull" not in launcher_src
 
 

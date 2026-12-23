@@ -92,24 +92,38 @@ def get_device_os_security_patch_info(
         == "Linux"
     )
     raw_uninstalled = getattr(device, "all_uninstalled_patch_names", None) or getattr(device, "os_security_patch_names", None)
-    if raw_uninstalled:
-        if is_linux and not has_selection:
-            # Linux OS packages (e.g. openssl, kernel, curl) do not use Windows "Cumulative/Security Update" naming
-            ex_list = [p.strip().lower() for p in (excluded_products if excluded_products is not None else DEFAULT_EXCLUDED_PRODUCTS) if p.strip()]
+    approved_os_names = getattr(device, "approved_os_patch_names", None)
+    approved_cnt = get_device_approved_patch_count(device)
+
+    if is_linux and not has_selection:
+        ex_list = [p.strip().lower() for p in (excluded_products if excluded_products is not None else DEFAULT_EXCLUDED_PRODUCTS) if p.strip()]
+        if approved_os_names:
+            matching_names = [
+                n for n in approved_os_names
+                if n and n.strip() and not any(prod in n.lower() for prod in ex_list)
+            ]
+            return (len(matching_names) or approved_cnt), matching_names
+        if approved_cnt > 0:
+            names = [n for n in (raw_uninstalled or []) if n and n.strip() and not any(prod in n.lower() for prod in ex_list)]
+            return approved_cnt, names
+        if raw_uninstalled:
             matching_names = [
                 n for n in raw_uninstalled
                 if n and n.strip() and not any(prod in n.lower() for prod in ex_list)
             ]
-        else:
-            matching_names = [
-                n for n in raw_uninstalled
-                if is_os_security_or_cumulative_patch(
-                    n,
-                    included_keywords=included_keywords,
-                    excluded_products=excluded_products,
-                    selected_patch_titles=selected_patch_titles,
-                )
-            ]
+            return len(matching_names), matching_names
+        return 0, []
+
+    if raw_uninstalled:
+        matching_names = [
+            n for n in raw_uninstalled
+            if is_os_security_or_cumulative_patch(
+                n,
+                included_keywords=included_keywords,
+                excluded_products=excluded_products,
+                selected_patch_titles=selected_patch_titles,
+            )
+        ]
         return len(matching_names), matching_names
 
     # If selective compliance mode is active and device has no uninstalled patch records, it is compliant

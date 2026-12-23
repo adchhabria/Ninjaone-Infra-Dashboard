@@ -980,6 +980,11 @@ def register_callbacks(app, get_data_fn=None):
             pub = res.get("published_at")
             notes = res.get("release_notes", "")
             dl_url = res.get("download_url", "")
+            dl_payload = {
+                "url": dl_url,
+                "sha256": res.get("expected_sha256", ""),
+                "checksum_url": res.get("checksum_url", ""),
+            } if dl_url else None
 
             return (
                 dbc.Alert(
@@ -1033,7 +1038,7 @@ def register_callbacks(app, get_data_fn=None):
                     color="success",
                     className="mt-2",
                 ),
-                dl_url,
+                dl_payload,
             )
         else:
             return (
@@ -1060,11 +1065,20 @@ def register_callbacks(app, get_data_fn=None):
         State("update-download-url-store", "data"),
         prevent_initial_call=True,
     )
-    def handle_install_update(n_clicks, download_url):
-        if not n_clicks or not download_url:
+    def handle_install_update(n_clicks, download_info):
+        if not n_clicks or not download_info:
             return no_update, no_update, no_update
 
-        success, msg = start_auto_update(download_url)
+        if isinstance(download_info, dict):
+            dl_url = download_info.get("url", "")
+            exp_sha = download_info.get("sha256") or None
+            chk_url = download_info.get("checksum_url") or None
+        else:
+            dl_url = str(download_info)
+            exp_sha = None
+            chk_url = None
+
+        success, msg = start_auto_update(dl_url, expected_sha256=exp_sha, checksum_url=chk_url)
         if success:
             progress_initial = html.Div(
                 [
