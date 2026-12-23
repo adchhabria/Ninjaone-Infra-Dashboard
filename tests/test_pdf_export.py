@@ -24,3 +24,17 @@ class TestPDFExport:
         assert isinstance(pdf_dark, bytes)
         assert len(pdf_dark) > 1000
         assert pdf_dark.startswith(b"%PDF")
+
+    def test_fig_to_image_flowable_timeout_graceful_fallback(self, monkeypatch):
+        import time
+        from unittest.mock import MagicMock
+        import src.metrics.pdf_export as pdf_export
+
+        monkeypatch.setattr(pdf_export, "_KALEIDO_DISABLED", False)
+        hanging_fig = MagicMock()
+        hanging_fig.to_image.side_effect = lambda **kw: time.sleep(2.0)
+
+        res = pdf_export._fig_to_image_flowable(hanging_fig, timeout_seconds=0.1)
+        assert res is None
+        assert pdf_export._KALEIDO_DISABLED is True
+        monkeypatch.setattr(pdf_export, "_KALEIDO_DISABLED", False)

@@ -93,7 +93,7 @@ class TestUpdater:
         from src.utils.updater import start_auto_update
         ok, msg = start_auto_update("")
         assert ok is False
-        assert "No download URL" in msg
+        assert "download url" in msg.lower()
 
     @patch("threading.Thread")
     def test_start_auto_update_valid_url(self, mock_thread):

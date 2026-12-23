@@ -9,6 +9,8 @@ and detailed audit data tables identical to the live browser dashboard.
 from __future__ import annotations
 
 import io
+import sys
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -116,17 +118,49 @@ def _safe_xml_text(val: Any, default: str = "N/A") -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _fig_to_image_flowable(fig, width: int = 340, height: int = 180, scale: int = 1) -> Optional[Image]:
-    """Converts a Plotly figure to a ReportLab Image Flowable via Kaleido."""
-    if fig is None:
+_KALEIDO_DISABLED = False
+
+
+def _fig_to_image_flowable(
+    fig,
+    width: int = 340,
+    height: int = 180,
+    scale: int = 1,
+    timeout_seconds: float = 5.0,
+) -> Optional[Image]:
+    """Converts a Plotly figure to a ReportLab Image Flowable via Kaleido with a non-blocking timeout fallback."""
+    global _KALEIDO_DISABLED
+    if fig is None or _KALEIDO_DISABLED or getattr(sys, "frozen", False):
         return None
-    try:
-        img_bytes = fig.to_image(format="png", width=width, height=height, scale=scale, engine="kaleido")
-        buf = io.BytesIO(img_bytes)
-        return Image(buf, width=width, height=height)
-    except Exception as e:
-        print(f"[!] Chart render warning: {e}")
+
+    result: dict[str, Any] = {"bytes": None, "error": None}
+
+    def _render():
+        try:
+            result["bytes"] = fig.to_image(format="png", width=width, height=height, scale=scale, engine="kaleido")
+        except Exception as exc:
+            result["error"] = exc
+
+    t = threading.Thread(target=_render, daemon=True)
+    t.start()
+    t.join(timeout=timeout_seconds)
+
+    if t.is_alive():
+        _KALEIDO_DISABLED = True
+        print(f"[!] Chart render warning: Kaleido timed out after {timeout_seconds}s; disabling chart images for PDF export.")
         return None
+
+    if result["error"] is not None:
+        if isinstance(result["error"], (OSError, ImportError, ValueError)):
+            _KALEIDO_DISABLED = True
+        print(f"[!] Chart render warning: {result['error']}")
+        return None
+
+    if not result["bytes"]:
+        return None
+
+    buf = io.BytesIO(result["bytes"])
+    return Image(buf, width=width, height=height)
 
 
 def generate_pdf_report(

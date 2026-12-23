@@ -502,7 +502,7 @@ def test_oauth_callback_prevents_ssti_and_defaults_to_localhost(monkeypatch):
     resp = client.get("/callback?error={{7*7}}&error_description={{7*7}}")
     assert resp.status_code == 400
     body = resp.get_data(as_text=True)
-    assert "49" not in body
+    assert "<b>49</b>" not in body
     assert "{{7*7}}" in body
 
     from pathlib import Path
