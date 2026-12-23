@@ -29,6 +29,7 @@ def build_org_slicer(
     active_location: Any = None,
     active_os_family: Any = None,
     active_roles: Any = None,
+    active_device_category: Any = None,
     active_patch_type: str = "both",
     theme_mode: str = "dark",
     **kwargs: Any,
@@ -234,6 +235,30 @@ def build_org_slicer(
                                 value=cur_roles_val,
                                 multi=True,
                                 placeholder="All Device Roles...",
+                                className="filter-dd",
+                                style=dd_style,
+                            ),
+                        ],
+                        className="col-xl col-lg-4 col-md-4 col-12 mb-1",
+                    ),
+
+                    # 4b. Device Category Dropdown (Servers / Workstations)
+                    dbc.Col(
+                        [
+                            html.Div(
+                                html.Span("🖥️ Device Type", style={**T.FONT_KPI_LABEL, "fontSize": "0.70rem", "color": T.ACCENT_PURPLE}),
+                                className="d-flex align-items-center mb-1",
+                            ),
+                            dcc.Dropdown(
+                                id="filter-device-category-dropdown",
+                                options=[
+                                    {"label": "🖥️ All (Servers + Workstations)", "value": "all"},
+                                    {"label": "🖧 Servers (NinjaOne)", "value": "Servers"},
+                                    {"label": "💻 Workstations (Intune)", "value": "Workstations"},
+                                ],
+                                value=(active_device_category if active_device_category in ("Servers", "Workstations") else "all"),
+                                multi=False,
+                                clearable=False,
                                 className="filter-dd",
                                 style=dd_style,
                             ),

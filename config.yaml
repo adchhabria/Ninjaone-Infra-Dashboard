@@ -111,3 +111,135 @@ hosting:
     azure: ["azure", "azurevm", "microsoft azure"]
     gcp: ["gcp", "google cloud", "gce"]
   on_prem_default: true              # If no cloud keyword found, classify as on-prem
+
+imports:
+  folder: "data/imports"
+  stale_warning_days: 7
+  stale_checkin_days: 14
+  devices_file_patterns: ["*device*.csv", "*device*.xlsx"]
+  patching_file_patterns: ["*patch*.csv", "*patch*.xlsx"]
+
+  region_aliases:
+    "NAM": "NAM"
+    "NAM-CA": "NAM"
+    "NORTH AMERICA": "NAM"
+    "USA / NORTH AMERICA": "NAM"
+    "EME": "EME"
+    "EMEA": "EME"
+    "EUROPE": "EME"
+    "EUROPE / UK": "EME"
+    "APJ": "APJ"
+    "APAC": "APJ"
+    "ASIA PACIFIC": "APJ"
+    "LAM": "LAM"
+    "LATAM": "LAM"
+    "LATIN AMERICA": "LAM"
+
+  country_aliases:
+    "US-WGL": "United States"
+    "US": "United States"
+    "USA": "United States"
+    "UNITED STATES": "United States"
+    "UK": "United Kingdom"
+    "GBR": "United Kingdom"
+    "UNITED KINGDOM": "United Kingdom"
+    "CA": "Canada"
+    "CAN": "Canada"
+    "CANADA": "Canada"
+    "BE": "Belgium"
+    "BEL": "Belgium"
+    "BELGIUM": "Belgium"
+    "DE": "Germany"
+    "DEU": "Germany"
+    "GERMANY": "Germany"
+    "AU": "Australia"
+    "AUS": "Australia"
+    "AUSTRALIA": "Australia"
+    "PH": "Philippines"
+    "PHL": "Philippines"
+    "PHILIPPINES": "Philippines"
+    "HK": "Hong Kong"
+    "HKG": "Hong Kong"
+    "HONGKONG": "Hong Kong"
+    "HONG KONG": "Hong Kong"
+    "ID": "Indonesia"
+    "IDN": "Indonesia"
+    "INDONESIA": "Indonesia"
+    "CL": "Chile"
+    "CHL": "Chile"
+    "CHILE": "Chile"
+    "BR": "Brazil"
+    "BRA": "Brazil"
+    "BRAZIL": "Brazil"
+
+  country_to_region:
+    "United States": "NAM"
+    "Canada": "NAM"
+    "United Kingdom": "EME"
+    "Belgium": "EME"
+    "Germany": "EME"
+    "Australia": "APJ"
+    "Philippines": "APJ"
+    "Hong Kong": "APJ"
+    "Indonesia": "APJ"
+    "Chile": "LAM"
+    "Brazil": "LAM"
+
+  autopatch_group_country_map:
+    "Australia Devices": "Australia"
+    "Belgium Devices": "Belgium"
+    "Canada Devices": "Canada"
+    "Germany Devices": "Germany"
+    "HongKong Devices": "Hong Kong"
+    "Indonesia Devices": "Indonesia"
+
+  device_prefix_country_map:
+    "AVDUS": "United States"
+    "CCC-USD": "United States"
+    "WGL-": "United States"
+    "AVDUK": "United Kingdom"
+    "AVDCA": "Canada"
+    "CAL-": "Canada"
+    "AUL-": "Australia"
+    "BEL-": "Belgium"
+    "DEL-": "Germany"
+    "HKL-": "Hong Kong"
+    "IDL-": "Indonesia"
+    "PHD-": "Philippines"
+    "BRL-": "Brazil"
+
+  intune_devices:
+    required: ["device_name", "serial_number"]
+    columns:
+      device_name: ["Device name", "DeviceName", "Hostname"]
+      os_version: ["OS version", "OSVersion"]
+      primary_user_upn: ["Primary user UPN", "UserPrincipalName", "UPN"]
+      model: ["Model"]
+      manufacturer: ["Manufacturer"]
+      serial_number: ["Serial number", "SerialNumber"]
+      last_check_in: ["Last check-in", "LastCheckIn"]
+      windows_version: ["windows version", "Windows version", "OS"]
+      build_version: ["Build Version", "BuildVersion", "OSBuild"]
+      country: ["Country"]
+      region: ["Region"]
+
+  intune_patching:
+    required: ["device_name", "update_status"]
+    columns:
+      device_name: ["Device name", "DeviceName", "Hostname"]
+      update_status: ["Update status", "UpdateStatus"]
+      installed_release: ["Installed release", "InstalledRelease"]
+      target_release: ["Target release", "TargetRelease"]
+      target_release_available: ["Target release available", "TargetReleaseAvailable"]
+      applied_policy: ["Applied policy", "AppliedPolicy"]
+      autopatch_group: ["Autopatch group", "AutopatchGroup"]
+      update_ring_policy: ["Update ring policy", "UpdateRingPolicy"]
+      build_number: ["Build number", "BuildNumber"]
+      readiness: ["Readiness"]
+      alerts: ["Alerts"]
+      target_compliance: ["Target compliance", "TargetCompliance"]
+      intune_last_check_in_time: ["Intune last check-in time", "IntuneLastCheckInTime"]
+      client_state: ["Client state", "ClientState"]
+      serial_number: ["Serial number", "SerialNumber"]
+      hex_error_code: ["Hex Error Code", "HexErrorCode", "Error code"]
+      extended_security: ["Extended security", "ExtendedSecurity"]

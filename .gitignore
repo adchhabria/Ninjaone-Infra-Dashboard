@@ -54,6 +54,9 @@ Thumbs.db
 *.log
 scratch/
 temp/
+data/imports/
+*.csv
+*.xlsx
 brag-output/
 brag-output*/
 brag*

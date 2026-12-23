@@ -169,8 +169,8 @@ def test_filter_bar_single_line_layout():
     # slicer is a Card whose children is CardBody containing 1 responsive dbc.Row
     card_body = slicer.children
     row = card_body.children
-    # Single row contains 6 columns: Org, Country/Location, OS Family, Device Roles, Patch Scope, Reset Button
-    assert len(row.children) == 6, "Filter bar must contain all 5 filters + reset button in a single dynamic row"
+    # Single row contains 7 columns: Org, Country/Location, OS Family, Device Roles, Device Type, Patch Scope, Reset Button
+    assert len(row.children) == 7, "Filter bar must contain all 6 filters + reset button in a single dynamic row"
 
 
 
