@@ -204,7 +204,6 @@ class DashboardData:
     active_location: Optional[str] = None
     active_os_family: Any = None
     active_roles: Any = None
-    active_device_category: Any = None
     active_patch_type: str = "both"
     active_filter_label: str = "Global Overview"
 
@@ -260,9 +259,6 @@ class DashboardData:
     devices_filtered: list[Device] = field(default_factory=list)
     activities_raw: list[Activity] = field(default_factory=list)
 
-    # Isolated MS Intune Workstations slice (never mixed into NinjaOne API cache)
-    workstation_summary: dict[str, Any] = field(default_factory=dict)
-
 
 # ---------------------------------------------------------------------------
 # Scoring Helpers
@@ -303,7 +299,6 @@ def compute_dashboard_slice(
     active_location: Any = None,
     active_os_family: Any = None,
     active_roles: Any = None,
-    active_device_category: Any = None,
     active_patch_type: str = "both",
     approaching_days: int = 180,
     custom_eol_dates: Optional[dict[str, str]] = None,
@@ -382,26 +377,18 @@ def compute_dashboard_slice(
                 or any(t in o.name.lower() for t in target_names)
             ]
 
-    # Filter by Region (supports string, list, NAM/EME/APJ/LAM codes, and fuzzy matching)
+    # Filter by Region (supports string, list, and fuzzy/substring matching like 'Europe')
     if active_region is not None:
-        _REGION_ALIASES = {
-            "nam": ("nam", "north america", "usa / north america"),
-            "eme": ("eme", "emea", "europe", "europe / uk"),
-            "apj": ("apj", "apac", "asia pacific"),
-            "lam": ("lam", "latam", "latin america"),
-        }
-
         def _match_region(device_region: str | None, target_regions: set[str], location_name: str | None = None) -> bool:
             for t in target_regions:
                 t_lower = t.lower()
-                expanded = _REGION_ALIASES.get(t_lower, (t_lower,))
                 if device_region:
                     d_reg = str(device_region).lower()
-                    if any(cand in d_reg or d_reg in cand for cand in expanded):
+                    if t_lower in d_reg or d_reg in t_lower:
                         return True
                 if location_name:
                     loc_lower = str(location_name).lower()
-                    if any(cand in loc_lower for cand in expanded):
+                    if t_lower in loc_lower:
                         return True
             return False
 
@@ -423,44 +410,34 @@ def compute_dashboard_slice(
         loc_set = {str(x).strip().lower() for x in items if str(x).strip().lower() not in ["all locations", "all countries", "all", "none", ""]}
         if loc_set:
             def _match_device_country_loc(dev: Device) -> bool:
-                d_loc = (dev.location_name or "").strip().lower()
-                d_ctry = (dev.country or "").strip().lower()
-                d_reg = (dev.region or "").strip().lower()
+                d_loc = (dev.location_name or "").lower()
+                d_ctry = (dev.country or "").lower()
+                d_reg = (dev.region or "").lower()
                 for target in loc_set:
-                    if d_loc and (target in d_loc or d_loc in target):
+                    if target in d_loc or d_loc in target:
                         return True
-                    if d_ctry and (target == d_ctry or target in d_ctry or d_ctry in target):
+                    if target == d_ctry or target in d_ctry or d_ctry in target:
                         return True
-                    if d_reg and (target in d_reg or d_reg in target):
+                    if target in d_reg or d_reg in target:
                         return True
                     # Country aliases
-                    if target in ["usa", "united states", "us", "us-wgl"] and d_ctry in ["usa", "us", "united states"]:
+                    if target in ["usa", "united states", "us"] and d_ctry in ["usa", "us"]:
                         return True
-                    if target in ["gbr", "uk", "united kingdom", "britain"] and d_ctry in ["gbr", "uk", "united kingdom"]:
+                    if target in ["gbr", "uk", "united kingdom", "britain"] and d_ctry in ["gbr", "uk"]:
                         return True
-                    if target in ["deu", "germany", "deutschland"] and d_ctry in ["deu", "de", "germany"]:
+                    if target in ["deu", "germany", "deutschland"] and d_ctry in ["deu", "de"]:
                         return True
-                    if target in ["bel", "belgium"] and d_ctry in ["bel", "be", "belgium"]:
+                    if target in ["jpn", "japan"] and d_ctry in ["jpn", "jp"]:
                         return True
-                    if target in ["jpn", "japan"] and d_ctry in ["jpn", "jp", "japan"]:
+                    if target in ["ind", "india"] and d_ctry in ["ind", "in"]:
                         return True
-                    if target in ["ind", "india"] and d_ctry in ["ind", "in", "india"]:
+                    if target in ["aus", "australia"] and d_ctry in ["aus", "au"]:
                         return True
-                    if target in ["aus", "australia"] and d_ctry in ["aus", "au", "australia"]:
+                    if target in ["can", "canada"] and d_ctry in ["can", "ca"]:
                         return True
-                    if target in ["can", "canada"] and d_ctry in ["can", "ca", "canada"]:
+                    if target in ["bra", "brazil"] and d_ctry in ["bra", "br"]:
                         return True
-                    if target in ["bra", "brazil"] and d_ctry in ["bra", "br", "brazil"]:
-                        return True
-                    if target in ["sgp", "singapore"] and d_ctry in ["sgp", "sg", "singapore"]:
-                        return True
-                    if target in ["chl", "chile"] and d_ctry in ["chl", "cl", "chile"]:
-                        return True
-                    if target in ["phl", "philippines"] and d_ctry in ["phl", "ph", "philippines"]:
-                        return True
-                    if target in ["hkg", "hong kong", "hongkong"] and d_ctry in ["hkg", "hk", "hong kong"]:
-                        return True
-                    if target in ["idn", "indonesia"] and d_ctry in ["idn", "id", "indonesia"]:
+                    if target in ["sgp", "singapore"] and d_ctry in ["sgp", "sg"]:
                         return True
                 return False
 
@@ -514,21 +491,6 @@ def compute_dashboard_slice(
                 d for d in filtered_devices
                 if _match_role(d.device_role)
             ]
-            filtered_org_ids = {d.organization_id for d in filtered_devices}
-            filtered_orgs = [o for o in filtered_orgs if o.id in filtered_org_ids]
-
-    # Filter by Device Category (Servers / Workstations)
-    cat_set: set[str] = set()
-    if active_device_category is not None:
-        cat_items = active_device_category if isinstance(active_device_category, (list, tuple, set)) else [active_device_category]
-        cat_set = {str(x).strip().lower() for x in cat_items if str(x).strip().lower() not in ["all", "all devices", "none", ""]}
-        if cat_set:
-            want_servers = any("serv" in c for c in cat_set)
-            want_ws = any("work" in c for c in cat_set)
-            if want_servers and not want_ws:
-                filtered_devices = [d for d in filtered_devices if d.is_server]
-            elif want_ws and not want_servers:
-                filtered_devices = [d for d in filtered_devices if not d.is_server]
             filtered_org_ids = {d.organization_id for d in filtered_devices}
             filtered_orgs = [o for o in filtered_orgs if o.id in filtered_org_ids]
 
@@ -729,9 +691,6 @@ def compute_dashboard_slice(
     if active_patch_type and str(active_patch_type).lower() != "both":
         filter_label_parts.append(f"Patches: {str(active_patch_type).upper()}")
 
-    if cat_set:
-        filter_label_parts.append(f"Category: {', '.join(sorted(c.title() for c in cat_set))}")
-
     filter_label = " · ".join(filter_label_parts) if filter_label_parts else "Global Overview"
 
     # Slicer options
@@ -756,137 +715,12 @@ def compute_dashboard_slice(
             "Intel Network Adapter Driver Update",
         ]
 
-    # Compute isolated MS Intune Workstations summary using the same Country/Region/Org/OS/Category filters
-    workstation_summary: dict[str, Any] = {"has_data": False}
-    try:
-        from src.imports.intune_loader import intune_store, INTUNE_ORG_ID
-
-        snap = intune_store.get_snapshot()
-        all_ws = list(snap.devices)
-        ws_filtered = all_ws
-
-        # Respect Org filter if an org other than All is selected
-        if active_org_id is not None:
-            org_items = active_org_id if isinstance(active_org_id, (list, tuple, set)) else [active_org_id]
-            clean_orgs = [str(x).strip().lower() for x in org_items if str(x).strip().lower() not in ["all", "all organizations", "none", ""]]
-            if clean_orgs:
-                # Keep Intune workstations if MS Intune org is selected, or filter out if only non-Intune orgs selected
-                has_intune_org = any(str(INTUNE_ORG_ID) in o or "intune" in o for o in clean_orgs)
-                if not has_intune_org:
-                    ws_filtered = []
-
-        # Respect Region filter (NAM / EME / APJ / LAM)
-        if active_region and str(active_region) not in ["Global / All", "all", "None", ""]:
-            reg_targets = {str(active_region).lower()} if not isinstance(active_region, (list, tuple, set)) else {str(x).lower() for x in active_region}
-            _ws_reg_aliases = {
-                "nam": ("nam", "north america", "usa / north america"),
-                "eme": ("eme", "emea", "europe", "europe / uk"),
-                "apj": ("apj", "apac", "asia pacific"),
-                "lam": ("lam", "latam", "latin america"),
-            }
-            ws_filtered = [
-                w for w in ws_filtered
-                if any(
-                    any(cand in (w.region or "").lower() or (w.region or "").lower() in cand for cand in _ws_reg_aliases.get(rt, (rt,)))
-                    for rt in reg_targets
-                )
-            ]
-
-        # Respect Country / Location filter
-        if active_location is not None:
-            loc_items = active_location if isinstance(active_location, (list, tuple, set)) else [active_location]
-            loc_targets = {str(x).strip().lower() for x in loc_items if str(x).strip().lower() not in ["all locations", "all countries", "all", "none", ""]}
-            if loc_targets:
-                ws_filtered = [
-                    w for w in ws_filtered
-                    if any(
-                        t in (w.country or "").lower() or (w.country or "").lower() in t or t in (w.region or "").lower()
-                        for t in loc_targets
-                    )
-                ]
-
-        # Respect OS Family filter
-        if active_os_family is not None:
-            os_items = active_os_family if isinstance(active_os_family, (list, tuple, set)) else [active_os_family]
-            os_targets = {str(x).strip().lower() for x in os_items if str(x).strip().lower() not in ["all os families", "all", "none", ""]}
-            if os_targets:
-                ws_filtered = [
-                    w for w in ws_filtered
-                    if any("win" in t for t in os_targets)  # Intune workstations are Windows
-                ]
-
-        # Respect Device Category filter
-        if cat_set:
-            want_ws = any("work" in c for c in cat_set)
-            if not want_ws:
-                ws_filtered = []
-
-        # Include Intune countries in location_options so Country dropdown filters both
-        for w in all_ws:
-            if w.country and w.country != "Unknown" and w.country not in all_locations:
-                all_locations.append(w.country)
-        all_locations = sorted(all_locations)
-
-        ws_os_metrics = compute_os_metrics(ws_filtered, approaching_days=approaching_days, custom_eol_dates=custom_eol_dates)
-        ws_patch_metrics = compute_patch_metrics(ws_filtered, patch_type=active_patch_type)
-        ws_total = len(ws_filtered)
-        ws_online = sum(1 for w in ws_filtered if w.is_online)
-        ws_stale = sum(1 for w in ws_filtered if w.intune_meta.get("is_stale_checkin"))
-        ws_errors = [
-            {
-                "device_name": w.display_name,
-                "user": w.intune_meta.get("primary_user_upn", ""),
-                "country": w.country,
-                "region": w.region,
-                "hex_error_code": w.intune_meta.get("hex_error_code", ""),
-                "update_status": w.intune_meta.get("update_status", ""),
-                "last_check_in": w.intune_meta.get("last_check_in_str", ""),
-            }
-            for w in ws_filtered
-            if w.intune_meta.get("hex_error_code") or w.intune_meta.get("alerts", 0) > 0
-        ]
-        ws_ring_counts: dict[str, int] = {}
-        for w in ws_filtered:
-            ring = w.intune_meta.get("update_ring_policy") or "Unassigned"
-            ws_ring_counts[ring] = ws_ring_counts.get(ring, 0) + 1
-
-        workstation_summary = {
-            "has_data": snap.has_data,
-            "snapshot_label": snap.snapshot_label,
-            "exported_at": snap.exported_at.strftime("%Y-%m-%d %H:%M UTC") if snap.exported_at else None,
-            "file_age_days": snap.file_age_days,
-            "is_stale_file": snap.is_stale_file,
-            "stale_warning_days": snap.stale_warning_days,
-            "devices_filename": snap.devices_filename,
-            "patching_filename": snap.patching_filename,
-            "errors": snap.errors,
-            "warnings": snap.warnings,
-            "total_workstations": ws_total,
-            "online_workstations": ws_online,
-            "stale_checkins": ws_stale,
-            "patch_coverage_pct": ws_patch_metrics.get("patch_coverage_pct", 100.0) if ws_total > 0 else 0.0,
-            "compliant_count": ws_patch_metrics.get("compliant_count", 0),
-            "non_compliant_count": ws_patch_metrics.get("non_compliant_count", 0),
-            "eol_count": ws_os_metrics.get("eol_count", 0),
-            "os": ws_os_metrics,
-            "patches": ws_patch_metrics,
-            "ring_counts": ws_ring_counts,
-            "error_rows": ws_errors,
-            "rows": [
-                r for r in snap.rows
-                if r["device_name"] in {w.display_name for w in ws_filtered}
-            ] if ws_filtered else [],
-        }
-    except Exception:
-        pass
-
     return DashboardData(
         active_org_id=active_org_id,
         active_region=active_region,
         active_location=active_location,
         active_os_family=active_os_family,
         active_roles=active_roles,
-        active_device_category=active_device_category,
         active_patch_type=active_patch_type.lower() if isinstance(active_patch_type, str) else "both",
         active_filter_label=filter_label,
         patch_red=patch_red,
@@ -919,7 +753,6 @@ def compute_dashboard_slice(
         devices_raw=devices,
         devices_filtered=filtered_devices,
         activities_raw=activities,
-        workstation_summary=workstation_summary,
     )
 
 
@@ -947,7 +780,6 @@ class MetricsAggregator:
         active_location: Any = None,
         active_os_family: Any = None,
         active_roles: Any = None,
-        active_device_category: Any = None,
         active_patch_type: str = "both",
         approaching_days: int = 180,
         custom_eol_dates: Optional[dict[str, str]] = None,
@@ -972,7 +804,6 @@ class MetricsAggregator:
             _hashable(active_location),
             _hashable(active_os_family),
             _hashable(active_roles),
-            _hashable(active_device_category),
             active_patch_type.lower() if isinstance(active_patch_type, str) else "both",
             approaching_days,
             patch_red,
@@ -1049,7 +880,6 @@ class MetricsAggregator:
             active_location=active_location,
             active_os_family=active_os_family,
             active_roles=active_roles,
-            active_device_category=active_device_category,
             active_patch_type=active_patch_type,
             approaching_days=approaching_days,
             custom_eol_dates=custom_eol_dates,

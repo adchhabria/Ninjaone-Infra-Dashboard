@@ -89,12 +89,10 @@ def register_callbacks(app, get_data_fn=None):
         Output("nav-tab-executive", "active"),
         Output("nav-tab-patch-ops", "active"),
         Output("nav-tab-reports", "active"),
-        Output("nav-tab-intune", "active"),
         Output("filter-org-dropdown", "value"),
         Output("filter-location-dropdown", "value"),
         Output("filter-os-dropdown", "value"),
         Output("filter-roles-dropdown", "value"),
-        Output("filter-device-category-dropdown", "value"),
         Output("filter-patch-type-dropdown", "value"),
         Output("filter-org-dropdown", "options"),
         Output("filter-location-dropdown", "options"),
@@ -106,20 +104,17 @@ def register_callbacks(app, get_data_fn=None):
         Input("filter-location-dropdown", "value"),
         Input("filter-os-dropdown", "value"),
         Input("filter-roles-dropdown", "value"),
-        Input("filter-device-category-dropdown", "value"),
         Input("filter-patch-type-dropdown", "value"),
         Input("reset-filters-btn", "n_clicks"),
         Input("world-map-graph", "clickData"),
         Input("nav-tab-executive", "n_clicks"),
         Input("nav-tab-patch-ops", "n_clicks"),
         Input("nav-tab-reports", "n_clicks"),
-        Input("nav-tab-intune", "n_clicks"),
         Input("refresh-btn", "n_clicks"),
         Input("auto-refresh", "n_intervals"),
         Input("threshold-settings-store", "data"),
         Input("auth-state-store", "data"),
         Input("theme-store", "data"),
-        Input("intune-refresh-store", "data"),
         State("filter-state-store", "data"),
         State("active-tab-store", "data"),
         prevent_initial_call=True,
@@ -129,20 +124,17 @@ def register_callbacks(app, get_data_fn=None):
         loc_dd_val,
         os_dd_val,
         roles_dd_val,
-        cat_dd_val,
         patch_type_dd_val,
         reset_clicks,
         map_click_data,
         tab_exec_clicks,
         tab_patch_clicks,
         tab_report_clicks,
-        tab_intune_clicks,
         refresh_clicks,
         auto_refresh_intervals,
         threshold_settings,
         auth_state,
         current_theme,
-        intune_refresh_seq,
         current_filter_state,
         current_active_tab,
     ):
@@ -168,7 +160,6 @@ def register_callbacks(app, get_data_fn=None):
             "nav-tab-executive",
             "nav-tab-patch-ops",
             "nav-tab-reports",
-            "nav-tab-intune",
         ]
         is_reset = (triggered_id == "reset-filters-btn")
 
@@ -179,8 +170,6 @@ def register_callbacks(app, get_data_fn=None):
             tab_to_show = "tab-patch-ops"
         elif triggered_id == "nav-tab-reports":
             tab_to_show = "tab-reports"
-        elif triggered_id == "nav-tab-intune":
-            tab_to_show = "tab-intune"
 
         # Filter Dropdown / Reset interactions
         if is_reset:
@@ -189,7 +178,6 @@ def register_callbacks(app, get_data_fn=None):
             filter_state["locations"] = []
             filter_state["os_families"] = []
             filter_state["roles"] = []
-            filter_state["device_category"] = "all"
             filter_state["patch_type"] = "both"
         else:
             # Unconditionally sync current dropdown values
@@ -197,7 +185,6 @@ def register_callbacks(app, get_data_fn=None):
             filter_state["locations"] = loc_dd_val if isinstance(loc_dd_val, list) else ([loc_dd_val] if loc_dd_val else [])
             filter_state["os_families"] = os_dd_val if isinstance(os_dd_val, list) else ([os_dd_val] if os_dd_val else [])
             filter_state["roles"] = roles_dd_val if isinstance(roles_dd_val, list) else ([roles_dd_val] if roles_dd_val else [])
-            filter_state["device_category"] = str(cat_dd_val or "all")
             filter_state["patch_type"] = str(patch_type_dd_val or "both")
 
             # World Map click interaction
@@ -214,12 +201,6 @@ def register_callbacks(app, get_data_fn=None):
                             filter_state["region"] = clicked_region
 
         force_refresh = (triggered_id == "refresh-btn")
-        if force_refresh:
-            try:
-                from src.imports.intune_loader import intune_store
-                intune_store.load_from_folder()
-            except Exception:
-                pass
 
         # Query metrics using coordinator
         eol_days_val = int(ts_settings.get("eol_days", 180))
@@ -236,7 +217,6 @@ def register_callbacks(app, get_data_fn=None):
         active_loc = filter_state.get("locations") or filter_state.get("location")
         active_os = filter_state.get("os_families") or filter_state.get("os_family")
         active_roles = filter_state.get("roles")
-        active_cat = filter_state.get("device_category", "all")
         p_type = filter_state.get("patch_type", "both")
 
         data = coordinator.get_dashboard_data(
@@ -245,7 +225,6 @@ def register_callbacks(app, get_data_fn=None):
             active_location=active_loc,
             active_os_family=active_os,
             active_roles=active_roles,
-            active_device_category=active_cat,
             active_patch_type=p_type,
             force_refresh=force_refresh,
             approaching_days=eol_days_val,
@@ -273,7 +252,6 @@ def register_callbacks(app, get_data_fn=None):
         is_exec = (tab_to_show == "tab-executive")
         is_patch = (tab_to_show == "tab-patch-ops")
         is_reports = (tab_to_show == "tab-reports")
-        is_intune = (tab_to_show == "tab-intune")
 
         # Fast path for tab switching: do NOT re-render map, filter badge, or dropdowns
         if is_tab_switch_only:
@@ -287,19 +265,17 @@ def register_callbacks(app, get_data_fn=None):
                 is_exec,      # 7: nav-tab-executive
                 is_patch,     # 8: nav-tab-patch-ops
                 is_reports,   # 9: nav-tab-reports
-                is_intune,    # 10: nav-tab-intune
-                no_update,    # 11: filter-org-dropdown value
-                no_update,    # 12: filter-location-dropdown value
-                no_update,    # 13: filter-os-dropdown value
-                no_update,    # 14: filter-roles-dropdown value
-                no_update,    # 15: filter-device-category-dropdown value
-                no_update,    # 16: filter-patch-type-dropdown value
-                no_update,    # 17: filter-org-dropdown options
-                no_update,    # 18: filter-location-dropdown options
-                no_update,    # 19: filter-os-dropdown options
-                no_update,    # 20: filter-roles-dropdown options
-                no_update,    # 21: map-countries-badge
-                no_update,    # 22: map-devices-badge
+                no_update,    # 10: filter-org-dropdown value
+                no_update,    # 11: filter-location-dropdown value
+                no_update,    # 12: filter-os-dropdown value
+                no_update,    # 13: filter-roles-dropdown value
+                no_update,    # 14: filter-patch-type-dropdown value
+                no_update,    # 15: filter-org-dropdown options
+                no_update,    # 16: filter-location-dropdown options
+                no_update,    # 17: filter-os-dropdown options
+                no_update,    # 18: filter-roles-dropdown options
+                no_update,    # 19: map-countries-badge
+                no_update,    # 20: map-devices-badge
             )
 
         badge_label = data.active_filter_label
@@ -311,14 +287,12 @@ def register_callbacks(app, get_data_fn=None):
             loc_out = []
             os_out = []
             roles_out = []
-            cat_out = "all"
             patch_type_out = "both"
         else:
             org_out = no_update
             loc_out = no_update
             os_out = no_update
             roles_out = no_update
-            cat_out = no_update
             patch_type_out = no_update
 
         # Dynamically build dropdown options from fresh live data
@@ -377,7 +351,7 @@ def register_callbacks(app, get_data_fn=None):
         ]
 
         # Update options when refreshing data, switching auth mode, or resetting
-        if triggered_id in ["refresh-btn", "auto-refresh", "auth-state-store", "threshold-settings-store", "reset-filters-btn", "intune-refresh-store"] or not current_filter_state:
+        if triggered_id in ["refresh-btn", "auto-refresh", "auth-state-store", "threshold-settings-store", "reset-filters-btn"] or not current_filter_state:
             org_opts_out = clean_org_opts
             loc_opts_out = clean_loc_opts
             os_opts_out = clean_os_opts
@@ -398,19 +372,17 @@ def register_callbacks(app, get_data_fn=None):
             is_exec,             # 7: nav-tab-executive
             is_patch,            # 8: nav-tab-patch-ops
             is_reports,          # 9: nav-tab-reports
-            is_intune,           # 10: nav-tab-intune
-            org_out,             # 11: filter-org-dropdown value
-            loc_out,             # 12: filter-location-dropdown value
-            os_out,              # 13: filter-os-dropdown value
-            roles_out,           # 14: filter-roles-dropdown value
-            cat_out,             # 15: filter-device-category-dropdown value
-            patch_type_out,      # 16: filter-patch-type-dropdown value
-            org_opts_out,        # 17: filter-org-dropdown options
-            loc_opts_out,        # 18: filter-location-dropdown options
-            os_opts_out,         # 19: filter-os-dropdown options
-            roles_opts_out,      # 20: filter-roles-dropdown options
-            f"{len(data.map_data)} Countries",                      # 21: map-countries-badge
-            f"{sum(r.get('device_count', 0) for r in data.map_data)} Devices",  # 22: map-devices-badge
+            org_out,             # 10: filter-org-dropdown value
+            loc_out,             # 11: filter-location-dropdown value
+            os_out,              # 12: filter-os-dropdown value
+            roles_out,           # 13: filter-roles-dropdown value
+            patch_type_out,      # 14: filter-patch-type-dropdown value
+            org_opts_out,        # 15: filter-org-dropdown options
+            loc_opts_out,        # 16: filter-location-dropdown options
+            os_opts_out,         # 17: filter-os-dropdown options
+            roles_opts_out,      # 18: filter-roles-dropdown options
+            f"{len(data.map_data)} Countries",                      # 19: map-countries-badge
+            f"{sum(r.get('device_count', 0) for r in data.map_data)} Devices",  # 20: map-devices-badge
         )
 
     # -----------------------------------------------------------------------
@@ -1244,59 +1216,4 @@ def register_callbacks(app, get_data_fn=None):
         except Exception as e:
             console.log(f"[bold red]Restart error:[/bold red] {e}")
             return dbc.Alert(f"Restart notice: {e}. Please close this window and start Ninjaone-Infra-Dashboard.exe manually.", color="warning", className="mt-2")
-
-    # -----------------------------------------------------------------------
-    # 13. MS Intune CSV / XLSX Upload & Folder Reload Callbacks (Isolated)
-    # -----------------------------------------------------------------------
-    @app.callback(
-        Output("intune-upload-feedback", "children"),
-        Output("intune-refresh-store", "data"),
-        Input("upload-intune-devices", "contents"),
-        Input("upload-intune-patching", "contents"),
-        Input("intune-reload-folder-btn", "n_clicks"),
-        Input("intune-clear-btn", "n_clicks"),
-        State("upload-intune-devices", "filename"),
-        State("upload-intune-patching", "filename"),
-        State("intune-refresh-store", "data"),
-        prevent_initial_call=True,
-    )
-    def handle_intune_import_actions(
-        dev_contents,
-        patch_contents,
-        reload_clicks,
-        clear_clicks,
-        dev_filename,
-        patch_filename,
-        seq,
-    ):
-        from src.imports.intune_loader import intune_store
-
-        trig = ctx.triggered_id
-        next_seq = int(seq or 0) + 1
-
-        if trig == "intune-clear-btn":
-            intune_store.clear()
-            return dbc.Alert("Cleared Intune workstation snapshot from memory.", color="info", className="py-2 mb-0"), next_seq
-
-        if trig == "intune-reload-folder-btn":
-            snap = intune_store.load_from_folder()
-            if snap.errors:
-                return dbc.Alert(f"⚠️ Import error: {' | '.join(snap.errors)}", color="danger", className="py-2 mb-0"), next_seq
-            if not snap.has_data:
-                return dbc.Alert("No matching Intune CSV/XLSX files found in data/imports/.", color="warning", className="py-2 mb-0"), next_seq
-            return dbc.Alert(f"✅ Loaded {len(snap.devices)} workstations from data/imports/ ({snap.snapshot_label}).", color="success", className="py-2 mb-0"), next_seq
-
-        if trig == "upload-intune-devices" and dev_contents:
-            snap = intune_store.set_uploaded_file("devices", dev_contents, dev_filename or "Intune_Devices.csv")
-            if snap.errors:
-                return dbc.Alert(f"⚠️ Validation error: {' | '.join(snap.errors)}", color="danger", className="py-2 mb-0"), next_seq
-            return dbc.Alert(f"✅ Uploaded {dev_filename}: {len(snap.devices)} workstations loaded ({snap.snapshot_label}).", color="success", className="py-2 mb-0"), next_seq
-
-        if trig == "upload-intune-patching" and patch_contents:
-            snap = intune_store.set_uploaded_file("patching", patch_contents, patch_filename or "Intune_Patching.csv")
-            if snap.errors:
-                return dbc.Alert(f"⚠️ Validation error: {' | '.join(snap.errors)}", color="danger", className="py-2 mb-0"), next_seq
-            return dbc.Alert(f"✅ Uploaded {patch_filename}: {len(snap.devices)} workstations updated ({snap.snapshot_label}).", color="success", className="py-2 mb-0"), next_seq
-
-        return no_update, no_update
 

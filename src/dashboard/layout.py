@@ -29,7 +29,6 @@ from src.dashboard.components.os_panel import build_os_panel
 from src.dashboard.components.server_panel import build_server_hosting_panel
 from src.dashboard.components.patch_panel import build_patch_panel
 from src.dashboard.components.eol_panel import build_eol_panel
-from src.dashboard.components.intune_panel import build_intune_tab, build_workstation_column
 from src.dashboard.components.compliance_table import build_compliance_table
 from src.dashboard.components.sla_panel import build_sla_panel
 from src.dashboard.components.reports_panel import build_reports_panel
@@ -898,80 +897,56 @@ def build_tab_content(
 ) -> html.Div:
     """Renders the inner content for the currently active tab."""
     if active_tab == "tab-executive":
-        left_servers_col = html.Div(
-            [
-                dbc.Card(
-                    [
-                        dbc.CardHeader(
-                            html.Span([
-                                html.Span("🖧 ", style={"marginRight": "6px"}),
-                                html.Span("Servers — NinjaOne Live / API", style={**T.FONT_SECTION_TITLE}),
-                            ]),
-                        ),
-                        dbc.CardBody(
-                            [
-                                dbc.Row(dbc.Col(build_kpi_strip(data, theme_mode=theme_mode), width=12), className="mb-3"),
-                                dbc.Row(
-                                    dbc.Col(
-                                        build_os_panel(
-                                            data.os,
-                                            type_counts=getattr(data, "sla", {}).get("type_counts", {}),
-                                            theme_mode=theme_mode,
-                                        ),
-                                        width=12,
-                                    ),
-                                    className="mb-3",
-                                ),
-                                dbc.Row(dbc.Col(build_server_hosting_panel(data.servers, theme_mode=theme_mode), width=12), className="mb-3"),
-                                dbc.Row(
-                                    dbc.Col(
-                                        build_patch_panel(
-                                            data.patches,
-                                            red_limit=patch_red,
-                                            amber_limit=patch_amber,
-                                            green_target=patch_green,
-                                            theme_mode=theme_mode,
-                                            ytd_trend_data=getattr(data, "ytd_trend", None),
-                                        ),
-                                        width=12,
-                                    ),
-                                    className="mb-3",
-                                ),
-                                dbc.Row(dbc.Col(build_eol_panel(data.os, theme_mode=theme_mode), width=12), className="mb-3"),
-                                dbc.Row(dbc.Col(build_compliance_table(data.org_table, theme_mode=theme_mode), width=12)),
-                            ]
-                        ),
-                    ],
-                    style={"borderRadius": "8px", "height": "100%"},
-                )
-            ]
-        )
-
-        right_workstations_col = build_workstation_column(
-            getattr(data, "workstation_summary", {}),
-            red_limit=patch_red,
-            amber_limit=patch_amber,
-            green_target=patch_green,
-            theme_mode=theme_mode,
-        )
-
         return html.Div(
             [
+                # Row 1: KPI Summary Strip
                 dbc.Row(
-                    [
-                        dbc.Col(left_servers_col, lg=6, md=12, className="mb-4"),
-                        dbc.Col(right_workstations_col, lg=6, md=12, className="mb-4"),
-                    ],
-                    className="g-3",
+                    dbc.Col(build_kpi_strip(data, theme_mode=theme_mode), width=12),
+                    className="mb-4",
+                ),
+                # Row 2: OS Landscape & Patch Category Breakdown
+                dbc.Row(
+                    dbc.Col(
+                        build_os_panel(
+                            data.os,
+                            type_counts=getattr(data, "sla", {}).get("type_counts", {}),
+                            theme_mode=theme_mode,
+                        ),
+                        width=12,
+                    ),
+                    className="mb-4",
+                ),
+                # Row 3: Multi-Cloud Server Hosting
+                dbc.Row(
+                    dbc.Col(build_server_hosting_panel(data.servers, theme_mode=theme_mode), width=12),
+                    className="mb-4",
+                ),
+                # Row 4: Speedometer Patch Gauge & Year-to-Date (YTD) Trend Line Chart
+                dbc.Row(
+                    dbc.Col(
+                        build_patch_panel(
+                            data.patches,
+                            red_limit=patch_red,
+                            amber_limit=patch_amber,
+                            green_target=patch_green,
+                            theme_mode=theme_mode,
+                            ytd_trend_data=getattr(data, "ytd_trend", None),
+                        ),
+                        width=12,
+                    ),
+                    className="mb-4",
+                ),
+                # Row 5: EOL Compliance & Risk Analysis
+                dbc.Row(
+                    dbc.Col(build_eol_panel(data.os, theme_mode=theme_mode), width=12),
+                    className="mb-4",
+                ),
+                # Row 6: Organization Compliance Table
+                dbc.Row(
+                    dbc.Col(build_compliance_table(data.org_table, theme_mode=theme_mode), width=12),
+                    className="mb-4",
                 ),
             ]
-        )
-
-    elif active_tab == "tab-intune":
-        return build_intune_tab(
-            getattr(data, "workstation_summary", {}),
-            server_patch_pct=data.patches.get("patch_coverage_pct", 0.0),
-            theme_mode=theme_mode,
         )
 
     elif active_tab == "tab-patch-ops":
@@ -1073,7 +1048,6 @@ def build_body(
                             active_location=data.active_location,
                             active_os_family=data.active_os_family,
                             active_roles=getattr(data, "active_roles", None),
-                            active_device_category=getattr(data, "active_device_category", None),
                             active_patch_type=getattr(data, "active_patch_type", "both"),
                             theme_mode=theme_mode,
                         ),
@@ -1122,14 +1096,6 @@ def build_body(
                                     [html.Span("📥", style={"marginRight": "6px"}), "Reports & Excel Export"],
                                     id="nav-tab-reports",
                                     active=(active_tab == "tab-reports"),
-                                    href="#",
-                                    className="me-2",
-                                    style={"fontWeight": "600", "cursor": "pointer"},
-                                ),
-                                dbc.NavLink(
-                                    [html.Span("💻", style={"marginRight": "6px"}), "MS Intune Workstations"],
-                                    id="nav-tab-intune",
-                                    active=(active_tab == "tab-intune"),
                                     href="#",
                                     style={"fontWeight": "600", "cursor": "pointer"},
                                 ),
@@ -1181,14 +1147,12 @@ def build_layout(data, theme_mode: str = "light") -> html.Div:
             # State stores
             dcc.Store(id="theme-store", storage_type="local", data=theme_mode),
             dcc.Store(id="last-refresh-store"),
-            dcc.Store(id="intune-refresh-store", data=0),
             dcc.Store(id="filter-state-store", data={
                 "org_ids": [],
                 "region": "Global / All",
                 "locations": [],
                 "os_families": [],
                 "roles": [],
-                "device_category": "all",
                 "patch_type": "both",
             }),
             dcc.Store(id="active-tab-store", data="tab-executive"),

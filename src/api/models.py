@@ -163,8 +163,6 @@ class Device(BaseModel):
     approved_os_patch_names: list[str] = Field(default_factory=list)
     all_uninstalled_patch_names: list[str] = Field(default_factory=list)
     device_role: Optional[str] = None
-    source: str = "ninjaone"
-    intune_meta: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
